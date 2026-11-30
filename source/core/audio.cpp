@@ -5,6 +5,7 @@
 #include "soundbank.h"
 #include <cstdio>
 #include <cstring>
+#include <malloc.h>
 
 AudioSystem g_audio;
 
@@ -186,12 +187,23 @@ void AudioSystem::init(bool nitroReady) {
         s_trackPosInit = true;
     }
     if (nitroReady_) {
-        mmInitDefault((char*)"nitro:/soundbank.bin");
+        const bool bankOk = mmInitDefault((char*)"nitro:/soundbank.bin");
+        int failed = 0;
         for (mm_word i = 0; i < MSL_NSAMPS; i++) {
-            mmLoadEffect(i);
+            if (mmLoadEffect(i) != 0) failed++;
         }
+        const struct mallinfo mi = mallinfo();
+        const int freeKb = (int)((mi.fordblks + (getHeapLimit() - getHeapEnd())) / 1024);
+        std::snprintf(diag_[2], sizeof(diag_[2]), "BANK %s FX FAIL %d/%d", bankOk ? "OK" : "FAIL", failed, (int)MSL_NSAMPS);
+        std::snprintf(diag_[3], sizeof(diag_[3]), "FREE RAM %d KB", freeKb);
     }
     applySettings();
+}
+
+void AudioSystem::setDiagnostics(const char* nitro, const char* argv0) {
+    std::snprintf(diag_[0], sizeof(diag_[0]), "%s", nitro);
+    const size_t n = std::strlen(argv0);
+    std::snprintf(diag_[1], sizeof(diag_[1]), "%s", n > 30 ? argv0 + (n - 30) : argv0);
 }
 
 void AudioSystem::applySettings() {

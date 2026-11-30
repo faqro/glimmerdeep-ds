@@ -174,7 +174,11 @@ void redraw() {
     Gfx::drawTextCentered(false, 8, "D-Pad: Change", Gfx::COL_GRAY);
     Gfx::drawTextCentered(false, 10, "L/R: Tab", Gfx::COL_GRAY);
     Gfx::drawTextCentered(false, 12, "A: Select | B: Back", Gfx::COL_GRAY);
-
+    if (s_tab == TAB_AUDIO) {
+        for (int i = 0; i < 4; i++) {
+            if (g_audio.diagLine(i)[0]) Gfx::drawTextCentered(false, 15 + i, g_audio.diagLine(i), Gfx::COL_GRAY);
+        }
+    }
     Gfx::drawText(true, 1, 0, "SETTINGS", Gfx::COL_PINK);
     for (int t = 0; t < 3; t++) {
         bool selected = (t == s_tab);

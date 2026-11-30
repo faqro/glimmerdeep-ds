@@ -72,8 +72,12 @@ public:
     void stopBossLaughLoop();
     void stopAllGameplayLoops();
     void applySettings();
+    // Troubleshooting text for Settings > AUDIO (NitroFS result, argv[0], maxmod/effect/heap state)
+    void setDiagnostics(const char* nitro, const char* argv0);
+    const char* diagLine(int i) const { return diag_[i]; }
 
 private:
+    char diag_[4][40] = {};
     MusicTrack currentTrack_ = MusicTrack::none;
     bool nitroReady_ = false;
     bool streamOpen_ = false;
