@@ -15,6 +15,16 @@ namespace {
 
 constexpr int MAX_LINE = 40;
 
+// printf-free unsigned formatting for the per-frame HUD numbers (newlib's vfprintf costs thousands of cycles per call)
+char* putUInt(char* out, uint32_t v, int minDigits) {
+    char tmp[11];
+    int n = 0;
+    do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n < minDigits) tmp[n++] = '0';
+    while (n) *out++ = tmp[--n];
+    return out;
+}
+
 int wrapLines(const char* text, int width, char lines[][MAX_LINE], int maxLines) {
     int n = 0;
     if (!text) return 0;
@@ -325,7 +335,13 @@ void drawTopSprites(const View& v) {
 void drawTopText(const View& v) {
     const PlayerState& p = *v.player;
     char buf[16];
-    std::snprintf(buf, sizeof(buf), "%d", p.shards);
+    {
+        char* o = buf;
+        int shards = p.shards;
+        if (shards < 0) { *o++ = '-'; shards = -shards; }
+        o = putUInt(o, (uint32_t)shards, 1);
+        *o = '\0';
+    }
     Gfx::drawText(false, 29, 6, buf, Gfx::COL_SKY);
 
     // Status badges: first four active effects in the order they were applied
@@ -340,7 +356,12 @@ void drawTopText(const View& v) {
 
     if (g_save.settings().speedrunCounter) {
         uint32_t total = v.runElapsedMs;
-        std::snprintf(buf, sizeof(buf), "%02lu:%02lu.%03lu", (unsigned long)(total / 60000), (unsigned long)((total % 60000) / 1000), (unsigned long)(total % 1000));
+        char* o = putUInt(buf, total / 60000, 2);
+        *o++ = ':';
+        o = putUInt(o, (total % 60000) / 1000, 2);
+        *o++ = '.';
+        o = putUInt(o, total % 1000, 3);
+        *o = '\0';
         Gfx::drawText(false, 0, 22, buf, Gfx::COL_YELLOW);
     }
 
@@ -372,10 +393,14 @@ void drawTopText(const View& v) {
     if (v.prompt && v.prompt[0] && g_save.settings().showControlHints) {
         const char* label = v.prompt;
         if (label[0] == 'A' && label[1] == ':' && label[2] == ' ') label += 3;
-        char pr[56];
-        std::snprintf(pr, sizeof(pr), " (A) %s ", label);
-        int len = (int)std::strlen(pr);
-        if (len > 32) { pr[32] = '\0'; len = 32; }
+        // " (A) <label> " clipped to the 32 text columns (no snprintf: this runs every frame while a prompt is shown)
+        char pr[34];
+        int len = 0;
+        auto put = [&](char c) { if (len < 32) pr[len++] = c; };
+        for (const char* s = " (A) "; *s; s++) put(*s);
+        for (const char* s = label; *s; s++) put(*s);
+        put(' ');
+        pr[len] = '\0';
         Gfx::drawTextBoxed(false, (32 - len) / 2, 23, pr, Gfx::COL_WHITE);
     }
 }

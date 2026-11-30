@@ -1,5 +1,6 @@
 #pragma once
 #include <string_view>
+#include <cstdint>
 
 namespace Assets {
 
@@ -20,7 +21,7 @@ inline constexpr int ENV_COUNT = 26;
 inline constexpr int TALL_COUNT = 3;
 inline constexpr int BIG_COUNT = 4;
 
-inline int findEnemySprite(std::string_view key) {
+inline int findEnemySpriteScan(std::string_view key) {
     if (key == "ally_skeleton") return 12;
     if (key == "enemy_abyss_watcher") return 14;
     if (key == "enemy_acid_blob") return 16;
@@ -61,7 +62,7 @@ inline int findEnemySprite(std::string_view key) {
     return 12;
 }
 
-inline int findBossSprite(std::string_view key) {
+inline int findBossSpriteScan(std::string_view key) {
     if (key == "boss_clockwork_witch") return 0;
     if (key == "boss_crystal_guardian") return 2;
     if (key == "boss_hollow_stag") return 4;
@@ -72,7 +73,7 @@ inline int findBossSprite(std::string_view key) {
     return 0;
 }
 
-inline int findItemIcon(std::string_view key) {
+inline int findItemIconScan(std::string_view key) {
     if (key == "fx_vine_scythe") return 86;
     if (key == "icon_prohibited") return 87;
     if (key == "item_acorn_blaster") return 88;
@@ -148,7 +149,7 @@ inline int findItemIcon(std::string_view key) {
     return 136; // Phaser falls back to item_shard for unknown item textures
 }
 
-inline int findProjSprite(std::string_view key) {
+inline int findProjSpriteScan(std::string_view key) {
     if (key == "particle_spark") return 158;
     if (key == "particle_star") return 159;
     if (key == "proj_arrow") return 160;
@@ -169,7 +170,7 @@ inline int findProjSprite(std::string_view key) {
     return 158;
 }
 
-inline int findEnvSprite(std::string_view key) {
+inline int findEnvSpriteScan(std::string_view key) {
     if (key == "obj_beam_target") return 175;
     if (key == "obj_beam_target_lit") return 176;
     if (key == "obj_block_goal") return 177;
@@ -217,5 +218,26 @@ inline int findHudSprite(std::string_view key) {
     if (key == "ui_stam_empty") return 5;
     return 0;
 }
+
+// The scans above are string-compare chains; callers pass string literals or static table strings, so each result is
+// memoised by string address (direct-mapped, 64 slots per lookup kind).
+namespace detail {
+struct Memo { const char* p; int16_t len; int16_t v; };
+template <int Tag, int (*Scan)(std::string_view)>
+inline int memoFind(std::string_view key) {
+    static Memo memo[64];
+    Memo& m = memo[(reinterpret_cast<uintptr_t>(key.data()) >> 2) & 63];
+    if (m.p == key.data() && m.p && m.len == (int16_t)key.size()) return m.v;
+    const int v = Scan(key);
+    m = { key.data(), (int16_t)key.size(), (int16_t)v };
+    return v;
+}
+} // namespace detail
+
+inline int findEnemySprite(std::string_view key) { return detail::memoFind<0, findEnemySpriteScan>(key); }
+inline int findBossSprite(std::string_view key) { return detail::memoFind<1, findBossSpriteScan>(key); }
+inline int findItemIcon(std::string_view key) { return detail::memoFind<2, findItemIconScan>(key); }
+inline int findProjSprite(std::string_view key) { return detail::memoFind<3, findProjSpriteScan>(key); }
+inline int findEnvSprite(std::string_view key) { return detail::memoFind<4, findEnvSpriteScan>(key); }
 
 } // namespace Assets

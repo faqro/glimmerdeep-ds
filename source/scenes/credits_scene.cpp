@@ -8,7 +8,7 @@
 
 namespace {
 
-// CreditsScene.ts CREDIT_LINES (the multiplayer credit is dropped with the multiplayer modes)
+// Credit lines follow the Phaser CreditsScene.ts, except the engine line (the DS version is built with BlocksDS) and the multiplayer credit (dropped with the multiplayer modes)
 struct CreditSlide {
     const char* line1;
     const char* line2;
@@ -20,7 +20,7 @@ struct CreditSlide {
 constexpr CreditSlide kSlides[] = {
     { "Written by Faraaz Jan", nullptr, nullptr, 2800, false },
     { "Developed by Faraaz Jan", nullptr, nullptr, 2800, false },
-    { "Created using Phaser", nullptr, nullptr, 2800, false },
+    { "Created using BlocksDS", nullptr, nullptr, 2800, false },
     { "Music licensed from MOJI,", "NearTheAtmosphere,", "and David Renda", 3000, false },
     { "Audio licensed from Vsessa,", "SolarPhasing, jeckkech,", "and Electrobuz", 3000, false },
     { nullptr, nullptr, nullptr, 5600, true }, // GLIMMERDEEP title card

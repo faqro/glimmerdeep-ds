@@ -14,7 +14,7 @@ struct GameSettings {
     uint8_t musicVolume = 100; // 0..100
     uint8_t sfxVolume = 100;   // 0..100
     bool screenShake = true;
-    bool fullParticles = true;
+    bool reservedParticles = false; // formerly the particle quality toggle; kept so the save layout stays compatible
     bool showControlHints = true;
     bool speedrunCounter = false;
     bool autoFaceMove = false;
@@ -68,6 +68,9 @@ public:
     void init();
     void load();
     void persist();
+    // Journal discoveries only mark the save dirty; the slow SD/EEPROM write happens at a safe moment (room change, pause, scene change)
+    void flushIfDirty() { if (dirty_) persist(); }
+    void markDirty() { dirty_ = true; }
 
     GameSettings& settings() { return data_.settings; }
     const GameSettings& settings() const { return data_.settings; }
@@ -95,6 +98,8 @@ public:
 private:
     SaveData data_;
     bool fatReady_ = false;
+    bool dirty_ = false;
+    uint32_t lastWrittenChecksum_ = 0;
     int cartType_ = -1; // cardEepromGetType(): -1/0 = no backup memory
     bool readFat(SaveData& out);
     bool readCart(SaveData& out);

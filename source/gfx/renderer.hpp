@@ -91,8 +91,6 @@ public:
     void drawTopEnvBlend(int x, int y, int envIdx);              // 50% alpha (used shrine/altar 0.45 alpha)
     void drawTopHudIcon(int x, int y, int hudIdx);
     void drawTopWeather(int x, int y, int kind); // 0=rain, 1=acid, 2=wind
-    void drawTopRainSplash(int x, int y, int scale256, bool acid); // expanding ground ripple under a landing raindrop
-    void drawTopGlowSoft(int x, int y, int scale256, uint32_t addTint24); // stepped additive-style glow disc (scale256 512 = 64px)
     void drawTopTremorCircle(int x, int y, int scale256); // growing purple tremor circle (256=1.0x..397=1.55x)
     void drawTopBlackhole(int x, int y, int scale256);    // void orb blackhole pool
     void drawTopSlimePuddle(int x, int y, bool fromEnemy); // Phaser organic slime splatter
@@ -108,7 +106,9 @@ public:
     void drawTopWardRing(int x, int y);                    // Starward status ring (r=13)
     void drawTopSlashCircle(int x, int y, int scale256, uint8_t pal = 0, bool large32 = false, uint32_t tint24 = 0); // Phaser melee slash circle (tint24 = exact circle colour)
     void drawTopReticle(int x, int y);
-
+    // Phaser spawnParticles sprite: particle_star (5x5) / particle_spark (3x3) in an exact 0xRRGGBB colour. Colours come from a
+    // 12-entry dynamic palette (ext palette row 2) that is independent of the multiplicative tint slots.
+    void drawTopParticle(int x, int y, bool star, uint32_t rgb24, bool shrink = false);
     // ---- Exact-tint / transform sprite API (renderer_sprites.cpp). All x,y are the sprite CENTRE in screen px. ----
     // Multiplicative tint (0xRRGGBB, Phaser setTint default mode) applied to subsequent drawTopItem/Proj/Env/Player calls
     // whose pal is 0. Up to 5 distinct tints are live at once (ext palette slots 7..11, LRU).
@@ -157,6 +157,7 @@ private:
     int oamTopIdx_ = 0;
     int oamRotIdx_ = 0;
     int oamSubIdx_ = 0;
+    int oamPrevTop_ = 128, oamPrevSub_ = 128; // sprites shown by the previous endFrame() (128 = hide everything once)
 
     // VRAM sprite bases
     uint16_t* vramAll_ = nullptr;
@@ -181,7 +182,12 @@ private:
     int envDepth(int cell, int screenY) const;
     uint16_t* vramBossFlash_ = nullptr;
     uint16_t* vramBig_ = nullptr;
-
+    static constexpr int PART_SLOTS = 12;
+    uint16_t* vramPart_ = nullptr;
+    uint32_t partKey_[PART_SLOTS] = {};
+    uint32_t partLastUse_[PART_SLOTS] = {};
+    bool partDirty_ = false;
+    int particleSlot(uint32_t rgb24);
     // Logical room (rooms may exceed the 32x32 hardware map): streamed into the maps around the camera.
     static constexpr int ROOM_MAX = 48;
     uint8_t roomTiles_[ROOM_MAX * ROOM_MAX];
@@ -204,5 +210,29 @@ private:
 };
 
 extern Renderer g_renderer;
+
+// Drop-in for libnds oamSet() for the cases used here (1D-mapped 256-colour or bitmap sprites, never hidden): writes the three
+// attribute halfwords once. oamSet() updates ~16 bitfields with one read-modify-write each, which dominated the per-sprite cost.
+inline void oamSetFast(OamState* oam, int id, int x, int y, int priority, int paletteAlpha, SpriteSize size, SpriteColorFormat format,
+                       const void* gfx, int affineIndex, bool sizeDouble, bool hide, bool hflip, bool vflip, bool mosaic) {
+    const bool affine = affineIndex >= 0 && affineIndex < 32;
+    unsigned a0 = (unsigned)(y & 0xFF) | (SPRITE_SIZE_SHAPE(size) << 14);
+    unsigned a1 = (unsigned)(x & 0x1FF) | (SPRITE_SIZE_SIZE(size) << 14);
+    if (affine) {
+        a0 |= 0x100 | (sizeDouble ? 0x200 : 0);
+        a1 |= (unsigned)affineIndex << 9;
+    } else {
+        if (hide) a0 |= 0x200;
+        if (hflip) a1 |= 0x1000;
+        if (vflip) a1 |= 0x2000;
+    }
+    if (mosaic) a0 |= 0x1000;
+    a0 |= (format == SpriteColorFormat_Bmp) ? (unsigned)(OBJMODE_BITMAP << 10) : (unsigned)(((int)format & 1) << 13);
+    const unsigned gfxIndex = ((uint32_t)gfx & 0xFFFFF) >> oam->gfxOffsetStep;
+    SpriteEntry& e = oam->oamMemory[id];
+    e.attribute[0] = (uint16_t)a0;
+    e.attribute[1] = (uint16_t)a1;
+    e.attribute[2] = (uint16_t)(gfxIndex | ((unsigned)priority << 10) | ((unsigned)paletteAlpha << 12));
+}
 
 } // namespace Gfx

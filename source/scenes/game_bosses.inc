@@ -133,17 +133,6 @@ static constexpr uint32_t bossAccentRgb(int bi) {
     constexpr uint32_t k[7] = { 0xf49ac1, 0x6ef3ff, 0x66ffd9, 0xa6ff4d, 0xffd275, 0xff47b6, 0xff8c1a };
     return (bi >= 0 && bi < 7) ? k[bi] : 0xffffff;
 }
-static uint8_t bossParticlePal(int bi) {
-    switch (bi) {
-        case 0: return 6;
-        case 2: return 5;
-        case 3: return 5;
-        case 4: return 3;
-        case 5: return 6;
-        case 6: return 3;
-        default: return 0;
-    }
-}
 static MusicTrack bossNormalTrack() {
     return s_floor.levelIndex == 6 ? MusicTrack::darkcave : MusicTrack::normal;
 }
@@ -189,8 +178,8 @@ static bool bossBoxFree(const RoomData& r, int cx, int cy, int half) {
 
 static void bossMove(RoomData& r, EnemySpawn& e, int32_t vxQ, int32_t vyQ, int dt, int half) {
     if (vxQ != 0 || vyQ != 0) {
-        fx32 nx = e.xFx + (fx32)(((int64_t)vxQ * dt) / 1000);
-        fx32 ny = e.yFx + (fx32)(((int64_t)vyQ * dt) / 1000);
+        fx32 nx = e.xFx + (fx32)((vxQ * dt) / 1000);
+        fx32 ny = e.yFx + (fx32)((vyQ * dt) / 1000);
         if (bossBoxFree(r, toInt(nx), toInt(e.yFx), half)) e.xFx = nx;
         if (bossBoxFree(r, toInt(e.xFx), toInt(ny), half)) e.yFx = ny;
     }
@@ -213,12 +202,12 @@ static void bossSeparation(const RoomData& r, const EnemySpawn& e, int32_t& vxQ,
         int dSq = dx * dx + dy * dy;
         if (dSq >= minDist * minDist) continue;
         int d = iSqrt32(dSq);
-        int strength = ((minDist - d) * 58 * FX_ONE) / minDist;
+        int strength = div32((minDist - d) * 58 * FX_ONE, minDist);
         if (d < 1) {
             vxQ += strength;
         } else {
-            vxQ += (int)(((int64_t)dx * strength) / d);
-            vyQ += (int)(((int64_t)dy * strength) / d);
+            vxQ += div32(dx * strength, d);
+            vyQ += div32(dy * strength, d);
         }
     }
 }
@@ -332,7 +321,7 @@ static bool bossTryReflect(RoomData& r, Projectile& pr) {
             pr.yFx = toFx(oy) + ny * 10;
             pr.angle = fxAtan2(pr.vyFx, pr.vxFx);
             g_audio.playSfx(SfxId::hit);
-            spawnParticles(ox, oy, 5, 1);
+            spawnBurst(ox, oy, 0x6ef3ff, 5);
             return true;
         }
     }
@@ -356,7 +345,7 @@ static bool bossHitNyarArm(RoomData& r, int x, int y, int radius, int dmgQ4) {
         damageEnemy(r, *b, dmgQ4);
         if (s_bs.armState == BArm::extending) {
             s_bs.armState = BArm::recoiling;
-            spawnParticles(tipX, tipY, 8, 1, 3);
+            spawnBurst(tipX, tipY, 0xff8c1a, 8);
         }
         return true;
     }
@@ -410,7 +399,7 @@ struct BCtx {
 };
 
 static int32_t bossSpdQ(const BCtx& c, int factorPm) {
-    return (int32_t)((int64_t)c.baseSpd * FX_ONE * c.pm / 1000 * factorPm / 1000);
+    return (int32_t)(c.baseSpd * FX_ONE * c.pm / 1000 * factorPm / 1000); // baseSpd (<= ~70 px/s) x 4096 x permille stays within 32 bits
 }
 
 static void bossChase(BCtx& c, int16_t ang, int32_t spdQ, int half) {
@@ -445,7 +434,7 @@ static void bossBeamHitPlayer(BCtx& c, int dmg, int& cdMs, int& endX, int& endY,
                                   Game::hasArtifact(s_player, "disco_prism") != -1;
                 if (canDeflect) {
                     g_audio.playSfx(SfxId::swing);
-                    spawnParticles(c.plx, c.ply, 8, 1);
+                    spawnBurst(c.plx, c.ply, 0x6ef3ff, 8);
                 } else {
                     damagePlayer(dmg);
                 }
@@ -528,7 +517,7 @@ static void bossAiMothercap(BCtx& c) {
             int sx = clampInt(e.x + ((eRand() & 1) ? -26 : 26), 28, 148);
             int sy = clampInt(e.y + ((eRand() & 1) ? -20 : 20), 28, 148);
             bossSpawnMinion(*c.r, "mycelium_mite", sx, sy);
-            spawnParticles(sx, sy, 8, 1, bossParticlePal(c.bi));
+            spawnBurst(sx, sy, bossAccentRgb(c.bi), 8);
         } else {
             int bolts = p2 ? 12 : 8;
             int16_t offset = (int16_t)((step % 2) * (BRAD_HALF / bolts));
@@ -555,7 +544,7 @@ static void bossAiSludge(BCtx& c) {
                 int sx = clampInt(e.x + toInt(fxCos(sa) * 22), 26, rw - 26);
                 int sy = clampInt(e.y + toInt(fxSin(sa) * 22), 26, rh - 26);
                 bossSpawnMinion(*c.r, "ooze_ling", sx, sy);
-                spawnParticles(sx, sy, 6, 1, bossParticlePal(c.bi));
+                spawnBurst(sx, sy, bossAccentRgb(c.bi), 6);
             }
         } else {
             s.windupMs = 260;
@@ -585,7 +574,7 @@ static void bossAiWitch(BCtx& c) {
         s.witchTimerMs -= c.dt;
         int total = p2 ? 1900 : 2300;
         // 45-degree arc over the whole sweep
-        s.witchAngQ8 += s.witchDir * (int32_t)(((int64_t)(BRAD_FULL / 8) * 256 * c.dt) / total);
+        s.witchAngQ8 += s.witchDir * div32((BRAD_FULL / 8) * 256 * c.dt, total);
         bossBeamHitPlayer(c, c.dmg, s.witchHitCdMs, s.witchEndX, s.witchEndY, s.witchAngQ8, 220, 10, 3, false);
         if (s.witchTimerMs <= 0) {
             s.witchState = BBeam::idle;
@@ -599,14 +588,14 @@ static void bossAiWitch(BCtx& c) {
         int step = s.step;
         s.step++;
         if (step % 3 == 0) {
-            spawnParticles(e.x, e.y, 10, 1, bossParticlePal(c.bi));
+            spawnBurst(e.x, e.y, bossAccentRgb(c.bi), 10);
             int nx = c.plx < 88 ? eRandRange(108, 144) : eRandRange(32, 68);
             int ny = c.ply < 88 ? eRandRange(108, 144) : eRandRange(32, 68);
             e.xFx = toFx(nx);
             e.yFx = toFx(ny);
             e.x = (int16_t)nx;
             e.y = (int16_t)ny;
-            spawnParticles(nx, ny, 10, 1, bossParticlePal(c.bi));
+            spawnBurst(nx, ny, bossAccentRgb(c.bi), 10);
         }
         int16_t aim = bossAimAt(e.x, e.y, c.plx, c.ply);
         s.witchDir = (eRand() & 1) ? 1 : -1;
@@ -630,7 +619,7 @@ static void bossAiEverheart(BCtx& c) {
             if (th.timerMs <= 0) {
                 th.erupted = true;
                 th.timerMs = 450;
-                spawnParticles(th.x, th.y, 8, 1, 6);
+                spawnBurst(th.x, th.y, 0xff47b6, 8);
                 g_audio.playSfx(SfxId::hit);
             }
         } else {
@@ -645,7 +634,7 @@ static void bossAiEverheart(BCtx& c) {
     int pulseSpeedQ8 = (p2 ? 86 : 72) * 256;
     for (auto& p : s.pulses) {
         if (!p.active) continue;
-        p.radQ8 += (int32_t)(((int64_t)pulseSpeedQ8 * c.dt) / 1000);
+        p.radQ8 += (pulseSpeedQ8 * c.dt) / 1000;
         int rad = p.radQ8 >> 8;
         if (!p.hit && s_player.dodgeMs <= 0) {
             int pd = bossDist(c.plx, c.ply, p.x, p.y);
@@ -673,7 +662,7 @@ static void bossAiEverheart(BCtx& c) {
         } else if (s.tetherMs <= 0) {
             damagePlayer(2);
             e.hp = (int16_t)std::min((int)e.maxHp, (int)e.hp + 16);
-            spawnParticles(bx, by, 10, 1, 6);
+            spawnBurst(bx, by, 0xff47b6, 10);
             showToast("Everheart drained your vitality!", Gfx::COL_PINK);
         }
     }
@@ -704,7 +693,7 @@ static void bossAiEverheart(BCtx& c) {
                 int sx = clampInt(bx + ((eRand() & 1) ? -24 : 24), 28, 148);
                 int sy = clampInt(by + ((eRand() & 1) ? -20 : 20), 28, 148);
                 bossSpawnMinion(*c.r, "shadow_mote", sx, sy);
-                spawnParticles(sx, sy, 8, 1, bossParticlePal(c.bi));
+                spawnBurst(sx, sy, bossAccentRgb(c.bi), 8);
             } else {
                 for (auto& p : s.pulses) if (!p.active) { p = BPulse{ true, false, (int16_t)bx, (int16_t)by, 14 * 256 }; break; }
             }
@@ -849,7 +838,7 @@ static void bossAiNyar(BCtx& c) {
         }
     } else if (s.beamState == BBeam::sweeping) {
         s.beamTimerMs -= dt;
-        s.beamAngQ8 += s.beamDir * (int32_t)(((int64_t)BQ8(0.95) * dt) / 1000);
+        s.beamAngQ8 += s.beamDir * ((BQ8(0.95) * dt) / 1000);
         bossBeamHitPlayer(c, 2, s.beamHitCdMs, s.beamEndX, s.beamEndY, s.beamAngQ8, 320, 16, 4, true);
         if (s.beamTimerMs <= 0) {
             s.beamState = BBeam::idle;
@@ -922,7 +911,7 @@ static bool bossUpdate(RoomData& r, EnemySpawn& e, int idx, int dt, int plx, int
 
     if (e.hp * 2 < e.maxHp && s.phase == 1) {
         s.phase = 2;
-        spawnParticles(e.x, e.y, 14, 1, bossParticlePal(c.bi));
+        spawnBurst(e.x, e.y, bossAccentRgb(c.bi), 14);
     }
 
     // Windup / dash (shared by the Hollow Stag charge and the Sludge Empress lunge)
@@ -933,7 +922,7 @@ static bool bossUpdate(RoomData& r, EnemySpawn& e, int idx, int dt, int plx, int
         if (s.windupMs <= 0) {
             s.windupTinted = false;
             s.dashingMs = 340;
-            int32_t dq = (int32_t)((int64_t)165 * FX_ONE * c.pm / 1000);
+            int32_t dq = 165 * FX_ONE * c.pm / 1000;
             s.dashVxQ = fxMul(fxCos(c.ang), dq);
             s.dashVyQ = fxMul(fxSin(c.ang), dq);
         }
@@ -951,7 +940,7 @@ static bool bossUpdate(RoomData& r, EnemySpawn& e, int idx, int dt, int plx, int
 
     s.aiTimer -= dt;
     if (c.bi == 1) {
-        s.shieldAngQ8 += (int32_t)(((int64_t)BQ8(bossIsPhase2(e) ? 2.5 : 1.9) * dt) / 1000);
+        s.shieldAngQ8 += ((bossIsPhase2(e) ? BQ8(2.5) : BQ8(1.9)) * dt) / 1000;
     }
     switch (c.bi) {
         case 0: bossAiStag(c); break;
@@ -1061,8 +1050,8 @@ static void bossFinishSummon(RoomData& r) {
     s_bs.armState = BArm::idle;
     s_bs.armLenQ8 = 0;
     triggerShake(450, 5);
-    spawnParticles(cx, cy, 24, 1, 3);
-    spawnParticles(cx, cy, 20, 1, 4);
+    spawnBurst(cx, cy, 0xff8c1a, 24);
+    spawnBurst(cx, cy, 0x7e22ce, 20);
     g_audio.playSfx(SfxId::explosion);
     g_audio.setMusicTrack(MusicTrack::nyar_boss);
     bossLaughStart();
@@ -1082,8 +1071,8 @@ static void bossFrameUpdate(RoomData& r, int dt) {
             ch.active = false;
             if (r.type == RoomType::boss) {
                 bossSpawnMinion(r, "eldritch_spawn", ch.tx, ch.ty);
-                spawnParticles(ch.tx, ch.ty, 8, 1, 4);
-                spawnParticles(ch.tx, ch.ty, 4, 1, 3);
+                spawnBurst(ch.tx, ch.ty, 0x7e22ce, 8);
+                spawnBurst(ch.tx, ch.ty, 0xff8c1a, 4);
             }
         }
     }
@@ -1093,7 +1082,7 @@ static void bossFrameUpdate(RoomData& r, int dt) {
         if (rd.t >= 360) {
             rd.active = false;
             if (r.type == RoomType::boss && !r.bossDefeated) {
-                spawnParticles(rd.x, rd.y, 5, 1);
+                spawnBurst(rd.x, rd.y, 0x6ef3ff, 5);
                 bossAddLoot(r, LootKind::item, rd.x, rd.y, rd.id, 1);
             }
         }
@@ -1124,7 +1113,7 @@ static void bossFrameUpdate(RoomData& r, int dt) {
         while (s.summonTickMs >= 50) {
             s.summonTickMs -= 50;
             int cx = (r.widthTiles * TILE_SIZE) / 2, cy = (r.heightTiles * TILE_SIZE) / 2;
-            spawnParticles(cx + eRandRange(-24, 24), cy + eRandRange(-24, 24), 1, 1, 4);
+            spawnBurst(cx + eRandRange(-24, 24), cy + eRandRange(-24, 24), 0x7e22ce, 1);
         }
         if (s.summonMs >= 1400) bossFinishSummon(r);
     }
@@ -1138,7 +1127,7 @@ static void bossOnDeath(RoomData& r, EnemySpawn& e) {
         for (int i = 0; i < r.enemyCount; i++) {
             EnemySpawn& m = r.enemies[i];
             if (&m == &e || !m.alive) continue;
-            spawnParticles(m.x, m.y, 5, 1, 3);
+            spawnBurst(m.x, m.y, 0xff8c1a, 5);
             m.alive = false;
         }
         for (auto& ch : s_bs.chunks) ch.active = false;

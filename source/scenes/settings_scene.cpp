@@ -40,7 +40,7 @@ GameSettings& cfg() { return g_save.settings(); }
 
 void commit() {
     g_audio.applySettings();
-    g_save.persist();
+    g_save.markDirty(); // written by SceneManager::start() when the scene is left: a slider repeat must not block on SD / EEPROM writes
 }
 
 void onOff(char* out, int n, bool v) { std::snprintf(out, n, "%s", v ? "ON" : "OFF"); }
@@ -48,8 +48,6 @@ void onOff(char* out, int n, bool v) { std::snprintf(out, n, "%s", v ? "ON" : "O
 // ---- GAME tab ----
 void valShake(char* o, int n) { onOff(o, n, cfg().screenShake); }
 void chgShake(int) { g_audio.playSfx(SfxId::swing); cfg().screenShake = !cfg().screenShake; commit(); }
-void valParticles(char* o, int n) { std::snprintf(o, n, "%s", cfg().fullParticles ? "FULL" : "REDUCED"); }
-void chgParticles(int) { g_audio.playSfx(SfxId::swing); cfg().fullParticles = !cfg().fullParticles; commit(); }
 void valHints(char* o, int n) { onOff(o, n, cfg().showControlHints); }
 void chgHints(int) { g_audio.playSfx(SfxId::swing); cfg().showControlHints = !cfg().showControlHints; commit(); }
 void valSpeedrun(char* o, int n) { onOff(o, n, cfg().speedrunCounter); }
@@ -61,14 +59,24 @@ void chgReplay(int) {
 }
 void valAutoAim(char* o, int n) { onOff(o, n, cfg().autoFaceMove); }
 void chgAutoAim(int) { g_audio.playSfx(SfxId::swing); cfg().autoFaceMove = !cfg().autoFaceMove; commit(); }
+// OFF > IMMORTAL > TESTER > I+T. Takes effect on the next run; any cheat disables the local leaderboard / best-time records.
+void valCheats(char* o, int n) {
+    static const char* const NAMES[4] = { "OFF", "IMMORTAL", "TESTER", "I+T" };
+    std::snprintf(o, n, "< %s >", NAMES[(int)cfg().cheatMode & 3]);
+}
+void chgCheats(int dir) {
+    g_audio.playSfx(SfxId::swing);
+    cfg().cheatMode = static_cast<CheatMode>(((int)cfg().cheatMode + (dir < 0 ? 3 : 1)) % 4);
+    commit();
+}
 
 const Row GAME_ROWS[] = {
     { "SCREEN SHAKE", valShake, chgShake },
-    { "PARTICLES", valParticles, chgParticles },
     { "CONTROL HINTS", valHints, chgHints },
     { "SPEEDRUN COUNTER", valSpeedrun, chgSpeedrun },
     { "REPLAY TUTORIAL", valReplay, chgReplay },
     { "AUTO-AIM ON MOVE", valAutoAim, chgAutoAim },
+    { "CHEATS", valCheats, chgCheats },
 };
 
 // ---- AUDIO tab ----
@@ -118,7 +126,7 @@ const char* const KEY_ROWS[][2] = {
     { "SELECT", "DROP" },
 };
 
-const char* const CREDIT_LINES = "Written by Faraaz Jan|Developed by Faraaz Jan|Created using Phaser||"
+const char* const CREDIT_LINES = "Written by Faraaz Jan|Developed by Faraaz Jan|Created using BlocksDS||"
                                  "Music licensed from MOJI, NearTheAtmosphere, and David Renda||"
                                  "Audio licensed from Vsessa, SolarPhasing, jeckkech, and Electrobuz";
 
@@ -234,6 +242,7 @@ void closeCredits() {
 void changeRow(int dir) {
     if (rowCount() == 0) return;
     rows()[s_listFocus].onChange(dir);
+    if (g_scenes.current() != SceneId::settings) return; // REPLAY TUTORIAL already switched scenes; redrawing would wipe the game's screens
     redraw();
 }
 
@@ -299,12 +308,6 @@ void settingsSceneUpdate() {
     if (g_input.down & KEY_LEFT) { navigate(2); return; }
     if (g_input.down & KEY_RIGHT) { navigate(3); return; }
     if (g_input.attackDown()) { goBack(); return; }
-    if (g_input.miscDown()) { // hidden dev toggle (Phaser reaches these via the TESTER/ADMIN names): off > immortal > tester > both
-        cfg().cheatMode = static_cast<CheatMode>(((int)cfg().cheatMode + 1) % 4);
-        commit();
-        g_audio.playSfx(SfxId::unlock);
-        return;
-    }
     if (g_input.interactDown()) {
         if (s_focus == FOCUS_TABS) selectTab(s_tabFocus);
         else if (s_focus == FOCUS_LIST) changeRow(1);

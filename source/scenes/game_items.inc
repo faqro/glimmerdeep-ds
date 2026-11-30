@@ -48,12 +48,9 @@ static uint8_t tintPal(ItemTint t) {
     return 0;
 }
 
-// Phaser spawnParticles(): alternating particle_star / particle_spark burst in the given tint.
-static void itemBurst(int x, int y, ItemTint t, int count) {
-    int starSpr = (int)(Assets::findProjSprite("particle_star") - Assets::PROJ_BASE);
-    int sparkSpr = (int)(Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE);
-    spawnParticles(x, y, (count + 1) / 2, starSpr, tintPal(t));
-    spawnParticles(x, y, count / 2, sparkSpr, tintPal(t));
+// Phaser spawnParticles(x, y, color, count) with its exact 0xRRGGBB colour.
+static void itemBurst(int x, int y, uint32_t color, int count) {
+    spawnBurst(x, y, color, count);
 }
 
 // Phaser synth sfx (heal/unlock/break) have no DS wav; closest existing samples.
@@ -141,7 +138,7 @@ static void spawnCrateLoot(RoomData& r, int cx, int cy) {
 
 static void smashCrateAt(RoomData& r, int idx, int cx, int cy) {
     r.brokenCratesMask |= (1u << idx);
-    itemBurst(cx, cy, TINT_GOLD, 5);
+    itemBurst(cx, cy, 0xb08968, 5);
     spawnCrateLoot(r, cx, cy);
 }
 
@@ -167,7 +164,7 @@ static bool tryOpenAdjacentSecretWall(int x, int y) {
     RoomData& r = curRoom();
     r.secretRevealed = true;
     sfxUnlock();
-    itemBurst(x, y, TINT_GOLD, 12);
+    itemBurst(x, y, 0xffe066, 12);
     showToast("Secret passage opened!", Gfx::COL_YELLOW);
     buildRoomTilemap();
     return true;
@@ -287,14 +284,14 @@ static void useConsumable(int slotIdx) {
         int heal = lunar ? 6 : 4;
         healPlayer(heal);
         sfxHeal();
-        itemBurst(px, py, TINT_PINK, 8);
+        itemBurst(px, py, 0xff5d8f, 8);
         std::snprintf(msg, sizeof(msg), "+%d HP!", heal);
         showToast(msg, Gfx::COL_ROSE);
     } else if (cid == "syringe") {
         int heal = lunar ? 5 : 3;
         healPlayer(heal);
         sfxHeal();
-        itemBurst(px, py, TINT_TEAL, 8);
+        itemBurst(px, py, 0x66ffd9, 8);
         std::snprintf(msg, sizeof(msg), "+%d HP!", heal);
         showToast(msg, Gfx::COL_MINT);
     } else if (cid == "fairy_dust") {
@@ -309,13 +306,13 @@ static void useConsumable(int slotIdx) {
     } else if (cid == "starlight_brew") {
         addStatus(s_player, StatusId::starward, 15000);
         sfxHeal();
-        itemBurst(px, py, TINT_CYAN, 10);
+        itemBurst(px, py, 0x6ef3ff, 10);
         showToast("Starward: Deflecting bolts (15s)!", Gfx::COL_SKY);
     } else if (cid == "starlight_flask") {
         s_player.hp = s_player.maxHp;
         addStatus(s_player, StatusId::starward, 15000);
         sfxHeal();
-        itemBurst(px, py, TINT_GOLD, 14);
+        itemBurst(px, py, 0xffe066, 14);
         showToast("Full Heal + 15s Starward!", Gfx::COL_YELLOW);
     } else if (cid == "everheart_elixir") {
         if (!hasStatus(s_player, StatusId::vitality)) {
@@ -324,7 +321,7 @@ static void useConsumable(int slotIdx) {
         }
         addStatus(s_player, StatusId::vitality, 120000);
         sfxHeal();
-        itemBurst(px, py, TINT_PINK, 12);
+        itemBurst(px, py, 0xff75c3, 12);
         showToast("+2 Max Hearts for 2m!", Gfx::COL_PINK);
     } else if (cid == "star_bomb") {
         g_audio.playSfx(SfxId::swing);
@@ -383,7 +380,7 @@ static void useConsumable(int slotIdx) {
             SlotAddResult res = addItemToSlots(s_player, granted);
             if (res.replaced) spawnPersistentFloorItem(res.item.id, px, py + 10, res.item.uses);
             sfxUnlock();
-            itemBurst(px, py, TINT_GOLD, 12);
+            itemBurst(px, py, 0xffe066, 12);
             std::snprintf(msg, sizeof(msg), "Lucky Backpack: %s!", granted.name);
             showToast(msg, Gfx::COL_YELLOW);
         }
@@ -397,11 +394,11 @@ static void useConsumable(int slotIdx) {
             if (itemPointSolid(r, cx, cy)) break;
             destX = cx; destY = cy;
         }
-        itemBurst(px, py, TINT_VIOLET, 10);
+        itemBurst(px, py, 0xc084fc, 10);
         s_player.xFx = toFx(destX);
         s_player.yFx = toFx(destY);
         s_player.invulnMs = (int16_t)std::max((int)s_player.invulnMs, 350);
-        itemBurst(destX, destY, TINT_CYAN, 12);
+        itemBurst(destX, destY, 0x6ef3ff, 12);
         sfxPickup();
         showToast("Blink!", Gfx::COL_VIOLET);
     } else if (cid == "grappling_hook") {
@@ -448,7 +445,7 @@ static void useConsumable(int slotIdx) {
         s_grappleLineMs = 140;
         s_grappleX1 = px; s_grappleY1 = py;
         s_grappleX2 = hookX; s_grappleY2 = hookY;
-        if (bestIdx < 0 && wallHit) itemBurst(hookX, hookY, TINT_WHITE, 6);
+        if (bestIdx < 0 && wallHit) itemBurst(hookX, hookY, 0xcbd5e1, 6);
         if (bestIdx >= 0 || wallHit) g_audio.playSfx(SfxId::grapple_hit);
         s_player.invulnMs = (int16_t)std::max((int)s_player.invulnMs, 400);
         s_grapplePullMs = 110;
@@ -459,7 +456,7 @@ static void useConsumable(int slotIdx) {
         s_grappleAng = targetAng;
         showToast(bestIdx >= 0 ? "Grapple Slam!" : wallHit ? "Grappled to Wall!" : "Grappled!", Gfx::COL_WHITE);
     } else if (cid == "gravity_jar") {
-        itemBurst(px, py, TINT_VIOLET, 16);
+        itemBurst(px, py, 0x7c3aed, 16);
         sfxUnlock();
         triggerShake(100, 3);
         for (int i = 0; i < r.enemyCount; i++) {
@@ -484,7 +481,7 @@ static void useConsumable(int slotIdx) {
             int converted = 0;
             for (auto& pr : s_projs) {
                 if (pr.active && !pr.fromPlayer) {
-                    itemBurst(toInt(pr.xFx), toInt(pr.yFx), TINT_TEAL, 5);
+                    itemBurst(toInt(pr.xFx), toInt(pr.yFx), 0x66ffd9, 5);
                     pr.active = false;
                     converted++;
                 }
@@ -493,14 +490,14 @@ static void useConsumable(int slotIdx) {
             s_chaosRingMs = 320; s_chaosRingMaxMs = 320;
             s_chaosRingX = px; s_chaosRingY = py;
             s_chaosRingStartR = 10; s_chaosRingEndR = 72;
-            itemBurst(px, py, TINT_TEAL, 10);
+            itemBurst(px, py, 0x66ffd9, 10);
             sfxHeal();
             showToast("Chaos: Bullets vanished!", Gfx::COL_MINT);
         } else if (roll == 1) {
             s_chaosRingMs = 240; s_chaosRingMaxMs = 240;
             s_chaosRingX = px; s_chaosRingY = py;
             s_chaosRingStartR = 6; s_chaosRingEndR = 26;
-            itemBurst(px, py, TINT_GOLD, 8);
+            itemBurst(px, py, 0xffe066, 8);
             sfxShoot();
             s_consumableShot = true;
             for (int k = 0; k < 12; k++) {
@@ -514,8 +511,8 @@ static void useConsumable(int slotIdx) {
             s_chaosRingMs = 340; s_chaosRingMaxMs = 340;
             s_chaosRingX = px; s_chaosRingY = py;
             s_chaosRingStartR = 8; s_chaosRingEndR = 30;
-            itemBurst(px, py, TINT_PINK, 12);
-            itemBurst(px, py, TINT_GOLD, 6);
+            itemBurst(px, py, 0xff75c3, 12);
+            itemBurst(px, py, 0xffe066, 6);
             sfxHeal();
             showToast("Chaos: +3 HP & Moonblessed!", Gfx::COL_PINK);
         } else {
@@ -527,7 +524,7 @@ static void useConsumable(int slotIdx) {
             int ty = (targetIdx >= 0) ? r.enemies[targetIdx].y : clampInt(py + toInt(fxSin(s_player.aimAngle) * 44), 24, std::max(24, roomH - 24));
             s_chaosBoltX = tx; s_chaosBoltY = ty;
             s_chaosBoltMs = 240;
-            itemBurst(tx, ty, TINT_CYAN, 14);
+            itemBurst(tx, ty, 0x6ef3ff, 14);
             triggerShake(110, 3);
             if (targetIdx >= 0) damageEnemy(r, r.enemies[targetIdx], 7 * 4);
             g_audio.playSfx(SfxId::explosion);
@@ -548,7 +545,7 @@ static void useConsumable(int slotIdx) {
         addStatus(s_player, StatusId::giant, 8000);
         sfxUnlock();
         triggerShake(120, 3);
-        itemBurst(px, py, TINT_ORANGE, 14);
+        itemBurst(px, py, 0xff9f1c, 14);
         showToast("TITAN MODE! Stomp enemies (8s)!", Gfx::COL_ORANGE);
     } else if (cid == "chrono_hourglass") {
         for (int i = 0; i < r.enemyCount; i++) {
@@ -561,7 +558,7 @@ static void useConsumable(int slotIdx) {
                 e.bubbleDriftVxFx = 0;
                 e.bubbleDriftVyFx = 0;
             }
-            itemBurst(e.x, e.y, TINT_CYAN, 6);
+            itemBurst(e.x, e.y, 0x6ef3ff, 6);
         }
         addStatus(s_player, StatusId::sparkling, 5000);
         addStatus(s_player, StatusId::moonblessed, 5000);
@@ -583,8 +580,8 @@ static void useConsumable(int slotIdx) {
             s_player.yFx = toFx(ty);
             placeEnemy(e, px, py);
             s_player.invulnMs = (int16_t)std::max((int)s_player.invulnMs, 450);
-            itemBurst(tx, ty, TINT_CYAN, 10);
-            itemBurst(px, py, TINT_PINK, 10);
+            itemBurst(tx, ty, 0x6ef3ff, 10);
+            itemBurst(px, py, 0xf49ac1, 10);
             damageEnemy(r, e, 3 * 4);
             sfxPickup();
             showToast("Swapped & Shocked!", Gfx::COL_SKY);
@@ -678,7 +675,7 @@ static void updatePlayerStatusEffects(int dt) {
                     g_audio.playSfx(SfxId::stomp);
                     int ex = e.x, ey = e.y;
                     damageEnemy(r, e, e.isBoss ? 2 * 4 : 4 * 4, ang);
-                    itemBurst(ex, ey, TINT_ORANGE, 8);
+                    itemBurst(ex, ey, 0xff9f1c, 8);
                     triggerShake(90, 3);
                     s_giantStompCooldownMs = 380;
                     break;
@@ -691,7 +688,7 @@ static void updatePlayerStatusEffects(int dt) {
         for (int i = 0; i < n; i++) {
             if (iDistSq(cX[i] - px, cY[i] - py) < 20 * 20) {
                 smashCrateAt(r, cIdx[i], cX[i], cY[i]);
-                itemBurst(cX[i], cY[i], TINT_ORANGE, 6);
+                itemBurst(cX[i], cY[i], 0xff9f1c, 6);
                 smashed = true;
             }
         }
@@ -706,8 +703,7 @@ static void updatePlayerStatusEffects(int dt) {
         s_burnFxMs += dt;
         if (s_burnFxMs >= 85) {
             s_burnFxMs = 0;
-            int sparkSpr = (int)(Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE);
-            spawnParticles(px, py, 2, sparkSpr, tintPal(TINT_ORANGE));
+            spawnPlayerBurnParticles(px, py, 1);
         }
     } else {
         s_burnFxMs = 0;
@@ -717,7 +713,7 @@ static void updatePlayerStatusEffects(int dt) {
     if (s_statusTickMs >= 1000) {
         s_statusTickMs = 0;
         if (hasStatus(s_player, StatusId::burning)) {
-            itemBurst(px, py, TINT_ORANGE, 3);
+            spawnPlayerBurnParticles(px, py, 2);
             damagePlayer(1);
         }
         if (hasStatus(s_player, StatusId::poisoned)) damagePlayer(1);
@@ -770,7 +766,7 @@ static void renderItemEffects(int camX, int camY) {
                 }
             }
         }
-        int pieces = g_save.settings().fullParticles ? 24 : 12;
+        constexpr int pieces = 12; // reduced particles only
         int stride = 24 / pieces;
         for (int i = 0; i < 24 && Gfx::g_renderer.oamFree() >= 30; i += stride) {
             uint32_t h = (fx.seed ^ (uint32_t)(i * 2654435761u)) * 2246822519u;

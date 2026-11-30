@@ -54,6 +54,45 @@ static uint16_t* s_mainGfx = nullptr;
 static uint16_t* s_subGfx = nullptr;
 static int s_dynNext = TILE_DYN_BASE;
 
+// Replay cache for dynamically composed labels (see beginTextCache)
+struct MapWrite { uint16_t idx, val; };
+static constexpr int CACHE_MAX = 512;
+static MapWrite s_cache[CACHE_MAX];
+static int s_cacheCount = 0;
+static uint32_t s_cacheKey = 0;
+static int s_cacheStartDyn = TILE_DYN_BASE, s_cacheEndDyn = TILE_DYN_BASE;
+static bool s_cacheRecording = false;
+
+static inline void recordWrite(int idx, uint16_t val) {
+    if (!s_cacheRecording) return;
+    if (s_cacheCount < CACHE_MAX) s_cache[s_cacheCount++] = { (uint16_t)idx, val };
+    else s_cacheKey = 0; // too big to cache; stays correct, just uncached
+}
+
+bool beginTextCache(uint32_t key) {
+    if (key != 0 && key == s_cacheKey && s_cacheStartDyn == s_dynNext && !s_cacheRecording) {
+        for (int i = 0; i < s_cacheCount; i++) s_mainMap[s_cache[i].idx] = s_cache[i].val;
+        s_dynNext = s_cacheEndDyn;
+        return true;
+    }
+    s_cacheRecording = true;
+    s_cacheCount = 0;
+    s_cacheKey = key;
+    s_cacheStartDyn = s_dynNext;
+    return false;
+}
+
+void endTextCache() {
+    if (!s_cacheRecording) return;
+    s_cacheRecording = false;
+    s_cacheEndDyn = s_dynNext;
+}
+
+void invalidateTextCache() {
+    s_cacheKey = 0;
+    s_cacheRecording = false;
+}
+
 static void putPix(uint16_t* tile, int x, int y, uint8_t c) {
     int i = y * 2 + (x >> 2);
     int sh = (x & 3) * 4;
@@ -213,6 +252,7 @@ void drawEllipsePx(int cx, int cy, int rx, int ry, uint8_t fillIdx, uint8_t stro
             }
             if (!any) continue;
             s_mainMap[ty * 32 + tx] = (uint16_t)s_dynNext | TILE_PALETTE((uint16_t)pal);
+            recordWrite(ty * 32 + tx, s_mainMap[ty * 32 + tx]);
             s_dynNext++;
         }
     }
@@ -249,27 +289,38 @@ void drawTextPx(int px, int py, const char* text, TextColor color, int adv, uint
         if (ty < 0 || ty >= 24) continue;
         for (int tx = tx0; tx <= tx1; tx++) {
             if (tx < 0 || tx >= 32 || s_dynNext >= TILE_DYN_END) continue;
-            uint16_t* tile = s_mainGfx + s_dynNext * 16;
+            // 8 rows of 8 4bpp pixels (pixel x = nibble x), composed in registers and written to VRAM once
+            uint32_t row[8];
             bool any = bgIdx != 0;
-            for (int ly = 0; ly < 8; ly++) for (int lx = 0; lx < 8; lx++) putPix(tile, lx, ly, bgIdx);
-            for (int ly = 0; ly < 8; ly++) {
-                int gy = r * 8 + ly - dy;
-                if (gy < 0 || gy > 6) continue;
-                for (int lx = 0; lx < 8; lx++) {
-                    int ax = tx * 8 + lx - px;
-                    if (ax < 0 || ax >= w) continue;
-                    int gx = ax % adv;
-                    if (gx > 4) continue;
-                    uint8_t c = (uint8_t)text[ax / adv];
-                    if (c < 32 || c >= 128) c = ' ';
-                    const uint16_t* g = font + (c - 32) * 16;
-                    if (((g[gy * 2 + (gx >> 2)] >> ((gx & 3) * 4)) & 0xF) == 0) continue;
-                    putPix(tile, lx, ly, 1);
-                    any = true;
+            for (int ly = 0; ly < 8; ly++) row[ly] = (uint32_t)bgIdx * 0x11111111u;
+            int ax = tx * 8 - px; // column inside the label of the tile's first pixel
+            int lx = 0;
+            if (ax < 0) { lx = -ax; ax = 0; }
+            if (lx < 8 && ax < w) {
+                int ci = ax / adv, gx = ax - ci * adv;
+                for (; lx < 8 && ax < w; lx++, ax++) {
+                    if (gx <= 4) {
+                        uint8_t c = (uint8_t)text[ci];
+                        if (c < 32 || c >= 128) c = ' ';
+                        const uint16_t* g = font + (c - 32) * 16 + (gx >> 2);
+                        const int sh = (gx & 3) * 4;
+                        for (int ly = 0; ly < 8; ly++) {
+                            int gy = r * 8 + ly - dy;
+                            if (gy < 0 || gy > 6) continue;
+                            if ((g[gy * 2] >> sh) & 0xF) {
+                                row[ly] = (row[ly] & ~(0xFu << (lx * 4))) | (1u << (lx * 4));
+                                any = true;
+                            }
+                        }
+                    }
+                    if (++gx == adv) { gx = 0; ci++; }
                 }
             }
             if (!any) continue;
+            uint32_t* tile = (uint32_t*)(s_mainGfx + s_dynNext * 16);
+            for (int ly = 0; ly < 8; ly++) tile[ly] = row[ly];
             s_mainMap[ty * 32 + tx] = (uint16_t)s_dynNext | TILE_PALETTE((uint16_t)color);
+            recordWrite(ty * 32 + tx, s_mainMap[ty * 32 + tx]);
             s_dynNext++;
         }
     }

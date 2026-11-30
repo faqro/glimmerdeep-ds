@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstdlib>
 
+#define oamSet oamSetFast // renderer.hpp: three attribute stores instead of libnds' per-bitfield read-modify-writes
+
 namespace Gfx {
 
 namespace {
@@ -14,6 +16,8 @@ constexpr int TINT_FIRST = 7;
 constexpr int TINT_SLOTS = 5;
 constexpr uint32_t BOSS_FLASH_OFF = 0x1C000; // 2 white boss frames (2 x 2048 B)
 constexpr uint32_t BIG_OFF = 0x1D000;        // recomposed 32x32 env sprites (1024 B each)
+constexpr uint32_t PART_OFF = 0x1E000;       // particle_spark / particle_star cell copies, one per dynamic colour (2 x 12 x 256 B)
+constexpr int PART_PAL_BASE = 32;            // ext palette row 2, entries 32..43: the dynamic particle colours
 constexpr int RIM_CELL_BASE = 388;           // 15 procedural hazard-rim cells (edge masks 1..15), see Renderer::init
 
 inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -39,6 +43,23 @@ void Renderer::initSpriteVram() {
     for (int i = 0; i < TINT_SLOTS; i++) { tintKey_[i] = 0; tintLastUse_[i] = 0; }
     tintDirty_ = false;
 
+    // Particle cells: the atlas star/spark art re-indexed to palette entry 32+slot of ext palette row 2
+    vramPart_ = (uint16_t*)((uint8_t*)SPRITE_GFX + PART_OFF);
+    const int srcCell[2] = { Assets::findProjSprite("particle_spark"), Assets::findProjSprite("particle_star") };
+    for (int shape = 0; shape < 2; shape++) {
+        const uint16_t* src = vramAll_ + srcCell[shape] * 128;
+        for (int s = 0; s < PART_SLOTS; s++) {
+            uint16_t* dst = vramPart_ + (shape * PART_SLOTS + s) * 128;
+            const unsigned idx = (unsigned)(PART_PAL_BASE + s);
+            for (int w = 0; w < 128; w++) {
+                const unsigned v = src[w];
+                dst[w] = (uint16_t)(((v & 0x00FF) ? idx : 0) | ((v & 0xFF00) ? (idx << 8) : 0));
+            }
+        }
+    }
+    for (int i = 0; i < PART_SLOTS; i++) { partKey_[i] = 0; partLastUse_[i] = 0; }
+    partDirty_ = false;
+
     // Hazard crust rim cells: 1px edge lines drawn in the palette's pure white so the tint cache can colour them
     int white = 1;
     for (int i = 1; i < 256; i++) {
@@ -60,7 +81,7 @@ void Renderer::initSpriteVram() {
     }
 }
 
-const void* Renderer::cellGfx(int cell, Shape& sh) const {
+ITCM_CODE const void* Renderer::cellGfx(int cell, Shape& sh) const {
     sh = SH16;
     if (cell < Assets::ENEMY_BASE) {
         sh = SHTALL;
@@ -75,7 +96,7 @@ const void* Renderer::cellGfx(int cell, Shape& sh) const {
     return vramAll_ + cell * 128;
 }
 
-int Renderer::tintSlot(uint32_t rgb24) {
+ITCM_CODE int Renderer::tintSlot(uint32_t rgb24) {
     if (rgb24 == 0 || rgb24 == 0xFFFFFF) return 0;
     for (int i = 0; i < TINT_SLOTS; i++) {
         if (tintKey_[i] == rgb24) {
@@ -118,15 +139,58 @@ int Renderer::tintSlot(uint32_t rgb24) {
 }
 
 void Renderer::flushTints() {
-    if (!tintDirty_) return;
+    if (!tintDirty_ && !partDirty_) return;
     tintDirty_ = false;
+    partDirty_ = false;
     vramSetBankF(VRAM_F_LCD);
     for (int i = 0; i < TINT_SLOTS; i++) {
         if (tintKey_[i] == 0) continue;
         uint16_t* dst = VRAM_F_EXT_SPR_PALETTE[TINT_FIRST + i];
         for (int k = 0; k < 256; k++) dst[k] = tintPal_[i][k];
     }
+    for (int i = 0; i < PART_SLOTS; i++) {
+        if (partKey_[i] == 0) continue;
+        const uint32_t c = partKey_[i];
+        VRAM_F_EXT_SPR_PALETTE[2][PART_PAL_BASE + i] =
+            (uint16_t)RGB15((((c >> 16) & 255) * 31 + 127) / 255, (((c >> 8) & 255) * 31 + 127) / 255, ((c & 255) * 31 + 127) / 255);
+    }
     vramSetBankF(VRAM_F_SPRITE_EXT_PALETTE);
+}
+
+ITCM_CODE int Renderer::particleSlot(uint32_t rgb24) {
+    const uint32_t key = rgb24 | 0x1000000u;
+    for (int i = 0; i < PART_SLOTS; i++) {
+        if (partKey_[i] == key) { partLastUse_[i] = frameNo_; return i; }
+    }
+    int best = 0;
+    for (int i = 1; i < PART_SLOTS; i++) {
+        if (partLastUse_[i] < partLastUse_[best]) best = i;
+    }
+    if (partLastUse_[best] == frameNo_) {
+        // Every slot is already in use this frame: borrow the closest colour instead of recolouring queued sprites
+        int bestD = 0x7FFFFFFF;
+        for (int i = 0; i < PART_SLOTS; i++) {
+            const int dr = (int)((partKey_[i] >> 16) & 255) - (int)((rgb24 >> 16) & 255);
+            const int dg = (int)((partKey_[i] >> 8) & 255) - (int)((rgb24 >> 8) & 255);
+            const int db = (int)(partKey_[i] & 255) - (int)(rgb24 & 255);
+            const int d = dr * dr + dg * dg + db * db;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+    partKey_[best] = key;
+    partLastUse_[best] = frameNo_;
+    partDirty_ = true;
+    return best;
+}
+
+ITCM_CODE void Renderer::drawTopParticle(int x, int y, bool star, uint32_t rgb24, bool shrink) {
+    if (oamTopIdx_ >= 128) return;
+    SpriteFx fx;
+    fx.depth = 14000; // Phaser depth 14
+    if (shrink) fx.scaleX = fx.scaleY = 166;
+    const int s = particleSlot(rgb24);
+    emit(x, y, SH16, vramPart_ + ((star ? PART_SLOTS : 0) + s) * 128, fx, 2, 1);
 }
 
 bool Renderer::isWallAt(int tx, int ty) const {
@@ -151,8 +215,11 @@ int Renderer::wallPrio(int screenX, int screenY, int halfW, int up, int down) co
     return 1;
 }
 
-void Renderer::emit(int x, int y, Shape sh, const void* gfx, const SpriteFx& fx, uint8_t pal, int prio) {
+ITCM_CODE void Renderer::emit(int x, int y, Shape sh, const void* gfx, const SpriteFx& fx, uint8_t pal, int prio) {
     if (oamTopIdx_ >= 128) return;
+    // The player drops to hardware priority 2 to walk behind wall tiles; hardware priority beats OAM order, so floor-level
+    // sprites (spikes, lava, plates: depth < 6000) must share that priority or they would draw over the player.
+    if (prio == 1 && fx.depth >= 0 && fx.depth < 6000) prio = 2;
     const int bw = (sh == SHBIG) ? 32 : 16;
     const int bh = (sh == SH16) ? 16 : 32;
     int cx = x, cy = y;
@@ -174,8 +241,8 @@ void Renderer::emit(int x, int y, Shape sh, const void* gfx, const SpriteFx& fx,
     int invx = 0, invy = 0;
     if (affine) {
         int sx = std::abs(fx.scaleX), sy = std::abs(fx.scaleY);
-        invx = clampi(sx > 0 ? (256 * 256) / sx : 4096, 128, 4096);
-        invy = clampi(sy > 0 ? (256 * 256) / sy : 4096, 128, 4096);
+        invx = clampi(sx > 0 ? div32(256 * 256, sx) : 4096, 128, 4096);
+        invy = clampi(sy > 0 ? div32(256 * 256, sy) : 4096, 128, 4096);
         if (fx.flipX != (fx.scaleX < 0)) invx = -invx;
         // identical transforms share one of the 32 hardware matrices
         for (int m = 0; m < oamRotIdx_ && m < 32; m++) {
@@ -200,7 +267,7 @@ void Renderer::emit(int x, int y, Shape sh, const void* gfx, const SpriteFx& fx,
     oamTopIdx_++;
 }
 
-int Renderer::envDepth(int cell, int screenY) const {
+ITCM_CODE int Renderer::envDepth(int cell, int screenY) const {
     static int sSpike[3], sLava[6], sPlate[5], sProp[2], sPuzzle[6], sShield, sCrate, sPush, sPillar[2], sInit = 0;
     if (!sInit) {
         sInit = 1;
@@ -231,28 +298,36 @@ int Renderer::envDepth(int cell, int screenY) const {
     return 6000; // chests, NPCs, shrine, altar
 }
 
-void Renderer::sortOamByDepth() {
-    // Stable insertion sort, highest depth first (lower OAM index = in front). Only attributes 0..2 are moved:
-    // the 4th halfword of every entry holds the affine matrices.
-    for (int i = 1; i < oamTopIdx_; i++) {
-        uint16_t a0 = oamMain.oamMemory[i].attribute[0], a1 = oamMain.oamMemory[i].attribute[1], a2 = oamMain.oamMemory[i].attribute[2];
-        int32_t k = oamKey_[i];
-        int j = i - 1;
-        while (j >= 0 && oamKey_[j] < k) {
-            oamMain.oamMemory[j + 1].attribute[0] = oamMain.oamMemory[j].attribute[0];
-            oamMain.oamMemory[j + 1].attribute[1] = oamMain.oamMemory[j].attribute[1];
-            oamMain.oamMemory[j + 1].attribute[2] = oamMain.oamMemory[j].attribute[2];
-            oamKey_[j + 1] = oamKey_[j];
-            j--;
-        }
-        oamMain.oamMemory[j + 1].attribute[0] = a0;
-        oamMain.oamMemory[j + 1].attribute[1] = a1;
-        oamMain.oamMemory[j + 1].attribute[2] = a2;
-        oamKey_[j + 1] = k;
+ITCM_CODE void Renderer::sortOamByDepth() {
+    // Highest depth first (lower OAM index = in front), equal depths keep their emit order. Entries are ordered through
+    // packed (inverted depth, index) words and only attributes 0..2 are moved: the 4th halfword of every entry holds the
+    // affine matrices.
+    const int n = oamTopIdx_;
+    if (n < 2) return;
+    uint32_t order[128];
+    bool sorted = true;
+    for (int i = 0; i < n; i++) {
+        const int32_t k = oamKey_[i] < 0 ? 0 : (oamKey_[i] > 0x7FFFFF ? 0x7FFFFF : oamKey_[i]);
+        order[i] = ((uint32_t)(0x7FFFFF - k) << 8) | (uint32_t)i;
+        if (i > 0 && order[i] < order[i - 1]) sorted = false;
+    }
+    if (sorted) return;
+    std::sort(order, order + n);
+    uint16_t attr[128][3];
+    for (int i = 0; i < n; i++) {
+        attr[i][0] = oamMain.oamMemory[i].attribute[0];
+        attr[i][1] = oamMain.oamMemory[i].attribute[1];
+        attr[i][2] = oamMain.oamMemory[i].attribute[2];
+    }
+    for (int i = 0; i < n; i++) {
+        const uint16_t* a = attr[order[i] & 0xFF];
+        oamMain.oamMemory[i].attribute[0] = a[0];
+        oamMain.oamMemory[i].attribute[1] = a[1];
+        oamMain.oamMemory[i].attribute[2] = a[2];
     }
 }
 
-void Renderer::drawTopItemEx(int x, int y, int itemIconIdx, const SpriteFx& fxIn) {
+ITCM_CODE void Renderer::drawTopItemEx(int x, int y, int itemIconIdx, const SpriteFx& fxIn) {
     SpriteFx fx = fxIn;
     // weapon swings/effects are depth 12, dropped loot depth 6
     if (fx.depth < 0) fx.depth = (fx.angle != 0 || fx.scaleX != 256 || fx.scaleY != 256) ? 12000 : 6000;
@@ -261,7 +336,7 @@ void Renderer::drawTopItemEx(int x, int y, int itemIconIdx, const SpriteFx& fxIn
     emit(x, y, sh, g, fx, fx.fill ? 1 : (uint8_t)tintSlot(fx.tint ? fx.tint : tintRgb_), 1);
 }
 
-void Renderer::drawTopProjEx(int x, int y, int projIdx, const SpriteFx& fxIn) {
+ITCM_CODE void Renderer::drawTopProjEx(int x, int y, int projIdx, const SpriteFx& fxIn) {
     SpriteFx fx = fxIn;
     if (fx.depth < 0) fx.depth = 11000;
     Shape sh;
@@ -269,7 +344,7 @@ void Renderer::drawTopProjEx(int x, int y, int projIdx, const SpriteFx& fxIn) {
     emit(x, y, sh, g, fx, fx.fill ? 1 : (uint8_t)tintSlot(fx.tint ? fx.tint : tintRgb_), 1);
 }
 
-void Renderer::drawTopEnvEx(int x, int y, int envIdx, const SpriteFx& fxIn) {
+ITCM_CODE void Renderer::drawTopEnvEx(int x, int y, int envIdx, const SpriteFx& fxIn) {
     SpriteFx fx = fxIn;
     if (fx.depth < 0) fx.depth = envDepth(envIdx, y);
     Shape sh;
@@ -304,7 +379,7 @@ void Renderer::drawTopEnemy(int x, int y, int spriteIdx, int frame, bool flipX, 
     drawTopEnemyFx(x, y, spriteIdx, frame, flipX, tintRgb_, 256, hitFlash);
 }
 
-void Renderer::drawTopEnemyFx(int x, int y, int spriteIdx, int frame, bool flipX, uint32_t tintRgb24, int scale256, bool hitFlashFill) {
+ITCM_CODE void Renderer::drawTopEnemyFx(int x, int y, int spriteIdx, int frame, bool flipX, uint32_t tintRgb24, int scale256, bool hitFlashFill) {
     SpriteFx fx;
     fx.flipX = flipX;
     fx.scaleX = fx.scaleY = scale256;
@@ -373,7 +448,7 @@ void Renderer::drawTopItem(int x, int y, int itemIconIdx, int16_t angle, bool ro
     drawTopItemEx(x, y, itemIconIdx, fx);
 }
 
-void Renderer::drawTopProj(int x, int y, int projIdx, int16_t angle, bool rotate, uint8_t pal, bool smallScale) {
+ITCM_CODE void Renderer::drawTopProj(int x, int y, int projIdx, int16_t angle, bool rotate, uint8_t pal, bool smallScale) {
     SpriteFx fx;
     fx.angle = rotate ? angle : 0;
     fx.depth = 11000;
@@ -415,7 +490,7 @@ void Renderer::drawTopRim(int x, int y, int edgeMask, bool acid) {
     emit(x, y, SH16, vramAll_ + (RIM_CELL_BASE + edgeMask - 1) * 128, fx, (uint8_t)tintSlot(fx.tint), 1);
 }
 
-void Renderer::drawTopHudIcon(int x, int y, int hudIdx) {
+ITCM_CODE void Renderer::drawTopHudIcon(int x, int y, int hudIdx) {
     Shape sh;
     const void* g = cellGfx(Assets::HUD_BASE + hudIdx, sh);
     SpriteFx fx;

@@ -1,6 +1,6 @@
 // World systems for GameScene: in-room interactions, shop rules, puzzles, hazards, loot pickup, weather, ambience.
 // Textually included by game_scene.cpp (shares its file-local state) right before solvePuzzle/handleInteract.
-// Phaser source of truth: GameScene.handleInteract / updateHazardsAndLoot / updatePuzzle* / updateFloorWeather / updateFireflies.
+// Phaser source of truth: GameScene.handleInteract / updateHazardsAndLoot / updatePuzzle* / updateFloorWeather.
 
 #include "../game/puzzles.hpp"
 
@@ -20,7 +20,7 @@ static bool isAcidLavaFloor() { return s_floor.levelIndex == 2 || s_floor.levelI
 // ---------------------------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------------------------
-struct WorldHazard { int16_t x, y; int16_t tickMs; };
+struct WorldHazard { int16_t x, y; int16_t tickMs; uint8_t rimMask; }; // rimMask: hazard-region edges not shared with another hazard tile (1 top, 2 bottom, 4 left, 8 right)
 static constexpr int MAX_WORLD_HAZARDS = 32;
 static WorldHazard s_wHazards[MAX_WORLD_HAZARDS];
 static int s_wHazardCount = 0;
@@ -40,11 +40,6 @@ static int s_simonElapsedMs = 0;
 static int s_simonRuneLitMs[4];
 static int s_testCrateTimerMs[3];
 static int s_testHealPadCooldownMs = 0;
-
-struct Firefly { int32_t xFx, yFx, vxFx, vyFx; int16_t phase; };
-static constexpr int MAX_FIREFLIES = 10;
-static Firefly s_fireflies[MAX_FIREFLIES];
-static int s_fireflyCount = 0;
 
 static uint32_t s_worldRng = 0x1234567u;
 static uint32_t wRand() {
@@ -97,6 +92,7 @@ static const WorldAssets& wa() {
 static constexpr int8_t kSimonRuneTx[4] = { 5, 7, 5, 3 };
 static constexpr int8_t kSimonRuneTy[4] = { 3, 5, 7, 5 };
 static constexpr uint8_t kSimonRunePal[4] = { 12, 13, 14, 15 };
+static constexpr uint32_t kSimonRuneColor[4] = { 0xff5d8f, 0x66ffd9, 0xffe066, 0xc084fc }; // same colours as the palette rows above
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -134,14 +130,25 @@ static bool worldNearClosedSecretWall(const RoomData& r, int x, int y) {
     return (r.secretN && y < 44) || (r.secretS && y > 132) || (r.secretW && x < 44) || (r.secretE && x > 132);
 }
 
-static void worldHealParticles(int x, int y, uint8_t pal, int count) { spawnParticles(x, y, count, 1, pal); }
+static void worldHealParticles(int x, int y, uint32_t color, int count) { spawnBurst(x, y, color, count); }
 
 // ---------------------------------------------------------------------------------------------
-// Room entry: collect hazards / spike traps / fireflies and reset transient puzzle state
+// Room entry: collect hazards / spike traps and reset transient puzzle state
 // ---------------------------------------------------------------------------------------------
 static void worldAddHazard(int tx, int ty) {
     if (s_wHazardCount >= MAX_WORLD_HAZARDS) return;
-    s_wHazards[s_wHazardCount++] = { (int16_t)(tx * TILE_SIZE + 8), (int16_t)(ty * TILE_SIZE + 8), 0 };
+    s_wHazards[s_wHazardCount++] = { (int16_t)(tx * TILE_SIZE + 8), (int16_t)(ty * TILE_SIZE + 8), 0, 0 };
+}
+// Hazards are static for the whole room visit, so the crust rim masks are resolved once instead of every frame
+static void worldComputeHazardRims() {
+    auto hasHaz = [&](int x, int y) {
+        for (int k = 0; k < s_wHazardCount; k++) if (s_wHazards[k].x == x && s_wHazards[k].y == y) return true;
+        return false;
+    };
+    for (int i = 0; i < s_wHazardCount; i++) {
+        int hx = s_wHazards[i].x, hy = s_wHazards[i].y;
+        s_wHazards[i].rimMask = (uint8_t)((hasHaz(hx, hy - 16) ? 0 : 1) | (hasHaz(hx, hy + 16) ? 0 : 2) | (hasHaz(hx - 16, hy) ? 0 : 4) | (hasHaz(hx + 16, hy) ? 0 : 8));
+    }
 }
 static void worldAddSpike(int tx, int ty) {
     if (s_wSpikeCount >= MAX_WORLD_SPIKES) return;
@@ -186,19 +193,9 @@ static void worldOnEnterRoom() {
             for (int i = 0; i < tpl.spikeCount; i++) worldAddSpike(tpl.spikes[i].tx, tpl.spikes[i].ty);
         }
     }
-
-    // Ambient fireflies (6, or 18 in large rooms; capped for OAM)
-    int roomW = r.widthTiles * TILE_SIZE, roomH = r.heightTiles * TILE_SIZE;
-    s_fireflyCount = (r.widthTiles > 11 || r.heightTiles > 11) ? MAX_FIREFLIES : 6;
-    for (int i = 0; i < s_fireflyCount; i++) {
-        Firefly& f = s_fireflies[i];
-        f.xFx = toFx(wRange(24, roomW - 24 > 28 ? roomW - 24 : 28));
-        f.yFx = toFx(wRange(24, roomH - 24 > 28 ? roomH - 24 : 28));
-        f.vxFx = (int32_t)(wRange(-10 * 256, 10 * 256) * 16);
-        f.vyFx = (int32_t)(wRange(-10 * 256, 10 * 256) * 16);
-        f.phase = (int16_t)wRange(0, 32767);
-    }
+    worldComputeHazardRims();
 }
+
 
 // ---------------------------------------------------------------------------------------------
 // Room cleared / puzzle solved / shop
@@ -211,7 +208,7 @@ static void onRoomCleared() {
     g_audio.playSfx(SfxId::unlock);
     if (s_isTutorial && r.tutorialExitDoor) {
         g_save.settings().tutorialCompleted = true;
-        g_save.persist();
+        g_save.markDirty();
         worldToast(s_tutorialReturnToMenu ? "Tutorial Complete! Enter East Door for Menu!" : "Tutorial Complete! Enter East Door for Level 1!", 1);
     }
     onRoomClearedArtifacts();
@@ -447,7 +444,7 @@ static void updateSimonPlayback(RoomData& r, int dt) {
             int idx = p.simonSeq[i] & 3;
             s_simonRuneLitMs[idx] = 260;
             g_audio.playSfx(SfxId::pickup);
-            spawnParticles(kSimonRuneTx[idx] * 16 + 8, kSimonRuneTy[idx] * 16 + 8, 6, 1, kSimonRunePal[idx]);
+            spawnBurst(kSimonRuneTx[idx] * 16 + 8, kSimonRuneTy[idx] * 16 + 8, kSimonRuneColor[idx], 6);
         }
     }
     int endT = (p.simonLen - 1) * stepMs + 120 + 300;
@@ -517,7 +514,7 @@ static bool worldInteract() {
             int heal = modIs(Data::LevelModifierId::lunar_bloom) ? 6 : 4;
             s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + heal);
             g_audio.playSfx(SfxId::heal);
-            worldHealParticles(sx, sy, 12, 10);
+            worldHealParticles(sx, sy, 0xff5d8f, 10);
             char msg[40];
             std::snprintf(msg, sizeof(msg), "Shrine restored +%d HP!", heal);
             worldToast(msg, 8);
@@ -554,8 +551,8 @@ static bool worldInteract() {
             buildRoomTilemap();
             s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + 4);
             g_audio.playSfx(SfxId::heal);
-            worldHealParticles(hx, hy, 13, 10);
-            worldHealParticles(hx, hy, 0, 8);
+            worldHealParticles(hx, hy, 0x66ffd9, 10);
+            worldHealParticles(hx, hy, 0x94a3b8, 8);
             worldToast("Pillar restored 2 Hearts!", 8);
             return true;
         }
@@ -614,7 +611,7 @@ static bool worldInteract() {
                 if (pz.simonSeq[pz.simonProgress] == i) {
                     pz.simonProgress++;
                     g_audio.playSfx(SfxId::pickup);
-                    spawnParticles(kSimonRuneTx[i] * 16 + 8, kSimonRuneTy[i] * 16 + 8, 6, 1, kSimonRunePal[i]);
+                    spawnBurst(kSimonRuneTx[i] * 16 + 8, kSimonRuneTy[i] * 16 + 8, kSimonRuneColor[i], 6);
                     if (pz.simonProgress >= pz.simonLen) {
                         solvePuzzle(r, "Arcane echo mastered!");
                     } else {
@@ -739,7 +736,7 @@ static void updateTestRoomWorld(RoomData& r, int dt, int px, int py) {
         if (s_testCrateTimerMs[i] <= 0) {
             s_testCrateTimerMs[i] = 0;
             r.brokenCratesMask &= (uint16_t)~(1u << i);
-            spawnParticles((3 + i) * 16 + 8, 26 * 16 + 8, 4, 1);
+            spawnBurst((3 + i) * 16 + 8, 26 * 16 + 8, 0xb08968, 4);
         }
     }
     if (s_testHealPadCooldownMs > 0) s_testHealPadCooldownMs -= dt;
@@ -748,7 +745,7 @@ static void updateTestRoomWorld(RoomData& r, int dt, int px, int py) {
         if (s_testHealPadCooldownMs <= 0) {
             s_testHealPadCooldownMs = 800;
             g_audio.playSfx(SfxId::heal);
-            spawnParticles(px, py, 10, 1, 13);
+            spawnBurst(px, py, 0x66ffd9, 10);
             worldToast("Fully healed!", 8);
         }
     }
@@ -771,7 +768,7 @@ static void worldUpdate(int dt) {
         s_player.xFx = toFx(76);
         s_player.yFx = toFx(safeY);
         s_player.statuses[(int)Data::StatusEffectId::burning].remainingMs = 0;
-        spawnParticles(76, safeY, 6, 1, 14);
+        spawnBurst(76, safeY, 0xffe066, 6);
         worldToast("Use your Bow to shoot across the lava!", 1);
         px = 76;
         py = safeY;
@@ -858,19 +855,6 @@ static void worldUpdate(int dt) {
     for (auto& b : s_blockAnim) if (b.ms > 0) b.ms = (int16_t)std::max(0, b.ms - dt);
 
     if (r.isTestRoom) updateTestRoomWorld(r, dt, px, py);
-
-    // Fireflies drift and wrap
-    int maxX = std::max(24, r.widthTiles * TILE_SIZE - 20), maxY = std::max(24, r.heightTiles * TILE_SIZE - 20);
-    for (int i = 0; i < s_fireflyCount; i++) {
-        Firefly& f = s_fireflies[i];
-        f.phase = (int16_t)(f.phase + (dt * 3 * 5215) / 1000);
-        f.xFx += (f.vxFx * dt) / 1000;
-        f.yFx += (f.vyFx * dt) / 1000;
-        if (toInt(f.xFx) < 20) f.xFx = toFx(maxX);
-        if (toInt(f.xFx) > maxX) f.xFx = toFx(20);
-        if (toInt(f.yFx) < 20) f.yFx = toFx(maxY);
-        if (toInt(f.yFx) > maxY) f.yFx = toFx(20);
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -924,7 +908,7 @@ static bool worldUpdateWeather(int dt) {
     if (showRain) {
         auto pickTargetY = [&]() { return (wRand() % 100 < 55) ? wRange(22, h - 18) : h + 10; };
         int vyPxS = isAcidRain ? 185 : 165;
-        for (int i = 0; i < MAX_RAIN_DROPS; i++) {
+        for (int i = 0; i < RAIN_DROPS_ACTIVE; i++) {
             RainDrop& d = s_rainDrops[i];
             if (!d.active) {
                 int ty = pickTargetY();
@@ -936,14 +920,6 @@ static bool worldUpdateWeather(int dt) {
             d.xFx -= (FX_ONE * 26 * dt) / 1000;
             d.yFx += (FX_ONE * vyPxS * dt) / 1000;
             if (toInt(d.yFx) >= d.targetY) {
-                int dx0 = toInt(d.xFx);
-                if (d.targetY <= h - 18 && dx0 >= 18 && dx0 <= w - 18) {
-                    for (auto& sp : s_rainSplashes) {
-                        if (sp.active) continue;
-                        sp = { true, (int16_t)dx0, (int16_t)(d.targetY + (isAcidRain ? 6 : 5)), 0 };
-                        break;
-                    }
-                }
                 d.yFx = toFx(wRange(-14, -2));
                 d.xFx = toFx(wRange(0, w + 16));
                 d.targetY = (int16_t)pickTargetY();
@@ -952,11 +928,6 @@ static bool worldUpdateWeather(int dt) {
         }
     } else {
         for (auto& d : s_rainDrops) d.active = false;
-    }
-    for (auto& sp : s_rainSplashes) {
-        if (!sp.active) continue;
-        sp.lifeMs = (int16_t)(sp.lifeMs + dt);
-        if (sp.lifeMs >= 500) sp.active = false;
     }
     for (auto& ws : s_windStreaks) {
         if (!ws.active) continue;
@@ -980,17 +951,11 @@ static void worldRenderHazardsAndSpikes(int camX, int camY) {
     for (int i = 0; i < s_wHazardCount; i++) {
         Gfx::g_renderer.drawTopEnv(s_wHazards[i].x - camX, s_wHazards[i].y - camY, lavaIdx);
     }
-    // Crust rim on hazard-region edges not shared with another hazard tile (Phaser rimGfx)
+    // Crust rim on hazard-region edges not shared with another hazard tile (Phaser rimGfx); masks resolved on room entry
     {
         const bool acidRim = isAcidLavaFloor() && !curRoom().isTutorial && !curRoom().isTestRoom;
-        auto hasHaz = [&](int x, int y) {
-            for (int k = 0; k < s_wHazardCount; k++) if (s_wHazards[k].x == x && s_wHazards[k].y == y) return true;
-            return false;
-        };
         for (int i = 0; i < s_wHazardCount; i++) {
-            int hx = s_wHazards[i].x, hy = s_wHazards[i].y;
-            int mask = (hasHaz(hx, hy - 16) ? 0 : 1) | (hasHaz(hx, hy + 16) ? 0 : 2) | (hasHaz(hx - 16, hy) ? 0 : 4) | (hasHaz(hx + 16, hy) ? 0 : 8);
-            Gfx::g_renderer.drawTopRim(hx - camX, hy - camY, mask, acidRim);
+            Gfx::g_renderer.drawTopRim(s_wHazards[i].x - camX, s_wHazards[i].y - camY, s_wHazards[i].rimMask, acidRim);
         }
     }
     for (int i = 0; i < s_wSpikeCount; i++) {
@@ -1095,24 +1060,6 @@ static void worldRenderPuzzle(int camX, int camY) {
             rd.drawTopEnvPal(kSimonRuneTx[i] * 16 + 8 - camX, kSimonRuneTy[i] * 16 + 8 - camY,
                              s_simonRuneLitMs[i] > 0 ? a.plateLit : a.plate, kSimonRunePal[i]);
         }
-    }
-}
-
-static void worldRenderFireflies(int camX, int camY) {
-    const WorldAssets& a = wa();
-    bool l7 = s_floor.levelIndex == 6;
-    const auto& biome = Data::BIOMES[s_floor.levelIndex % (int)Data::BIOMES.size()];
-    uint16_t c15 = biome.accent15;
-    uint32_t accent24 = ((uint32_t)(((c15 & 31) * 255) / 31) << 16) | ((uint32_t)((((c15 >> 5) & 31) * 255) / 31) << 8) | (uint32_t)((((c15 >> 10) & 31) * 255) / 31);
-    for (int i = 0; i < s_fireflyCount; i++) {
-        const Firefly& f = s_fireflies[i];
-        int pulse = std::abs(fxSin(f.phase)); // Q12 |sin|
-        int alpha256 = (l7 ? 230 : 77) + (102 * pulse) / 4096; // Phaser alpha: base + 0.4 * |sin| (Level 7: additive orange)
-        Gfx::Renderer::SpriteFx fx;
-        fx.tint = l7 ? 0xff6b1a : accent24;
-        fx.blend = alpha256 < 140;
-        if (l7) fx.scaleX = fx.scaleY = 346; // 1.35x
-        Gfx::g_renderer.drawTopProjEx(toInt(f.xFx) - camX, toInt(f.yFx) - camY, a.spark - Assets::PROJ_BASE, fx);
     }
 }
 

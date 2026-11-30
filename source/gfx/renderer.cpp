@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstring>
 
+#define oamSet oamSetFast // renderer.hpp: three attribute stores instead of libnds' per-bitfield read-modify-writes
+
 namespace Gfx {
 
 Renderer g_renderer;
@@ -708,8 +710,22 @@ void Renderer::writeHwTile(int tx, int ty) {
 void Renderer::refreshRoomWindow(bool force) {
     int tx0 = (camX_ >> 4) - 1, ty0 = (camY_ >> 4) - 1;
     if (!force && tx0 == winTx0_ && ty0 == winTy0_) return;
+    const int dx = tx0 - winTx0_, dy = ty0 - winTy0_;
+    const bool incremental = !force && winTx0_ != -9999 && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
     winTx0_ = tx0;
     winTy0_ = ty0;
+    if (incremental) {
+        // The camera moved by one tile: the rest of the 19x15 window is already in the wrapped hardware maps
+        if (dx != 0) {
+            const int tx = dx > 0 ? tx0 + 18 : tx0;
+            for (int ty = ty0; ty <= ty0 + 14; ty++) writeHwTile(tx, ty);
+        }
+        if (dy != 0) {
+            const int ty = dy > 0 ? ty0 + 14 : ty0;
+            for (int tx = tx0; tx <= tx0 + 18; tx++) writeHwTile(tx, ty);
+        }
+        return;
+    }
     for (int ty = ty0; ty <= ty0 + 14; ty++) {
         for (int tx = tx0; tx <= tx0 + 18; tx++) writeHwTile(tx, ty);
     }
@@ -768,7 +784,7 @@ void Renderer::beginFrame() {
     rotValidMask_ = 0;
     oamSubIdx_ = 0;
     frameNo_++;
-    for (int i = 0; i < 128; i++) oamKey_[i] = 14000; // directly-emitted effect sprites sit above gameplay objects
+    for (int i = 0; i < oamPrevTop_; i++) oamKey_[i] = 14000; // directly-emitted effect sprites sit above gameplay objects (entries past last frame's count are still at the default)
 }
 
 static inline uint16_t* offset256(uint16_t* base, int cellIdx, int bytesPerCell) {
@@ -783,43 +799,6 @@ void Renderer::drawTopWeather(int x, int y, int kind) {
     oamSet(&oamMain, idx, x - 8, y - 8, 1, 2,
            SpriteSize_16x16, SpriteColorFormat_256Color,
            offset256(vramAll_, 352 + kind, 256), -1, false, false, false, false, false);
-    oamMain.oamMemory[idx].blendMode = OBJMODE_BLENDED;
-}
-
-void Renderer::drawTopGlowSoft(int x, int y, int scale256, uint32_t addTint24) {
-    if (oamTopIdx_ >= 128 || x < -40 || x > 296 || y < -40 || y > 232) return;
-    uint8_t pal = (uint8_t)tintSlot(0x2000000u | (addTint24 & 0xFFFFFFu));
-    if (!pal) return;
-    int affine = -1;
-    bool dbl = false;
-    if (oamRotIdx_ < 32 && scale256 > 0 && scale256 != 256) {
-        affine = oamRotIdx_++;
-        dbl = true;
-        int inv = (256 * 256) / scale256;
-        oamRotateScale(&oamMain, affine, 0, inv, inv);
-    }
-    int half = dbl ? 32 : 16;
-    int idx = oamTopIdx_++;
-    oamSet(&oamMain, idx, x - half, y - half, 1, pal, SpriteSize_32x32, SpriteColorFormat_256Color,
-           offset256(vramAll_, 426, 256), affine, dbl, false, false, false, false);
-    oamMain.oamMemory[idx].blendMode = OBJMODE_BLENDED;
-    oamKey_[idx] = 15000;
-}
-
-void Renderer::drawTopRainSplash(int x, int y, int scale256, bool acid) {
-    if (oamTopIdx_ >= 128 || x < -8 || x > 264 || y < -8 || y > 200) return;
-    int affine = -1;
-    bool dbl = false;
-    if (oamRotIdx_ < 32 && scale256 > 0) {
-        affine = oamRotIdx_++;
-        dbl = true;
-        int inv = (256 * 256) / scale256;
-        oamRotateScale(&oamMain, affine, 0, inv, inv);
-    }
-    int idx = oamTopIdx_++;
-    oamSet(&oamMain, idx, x - (dbl ? 16 : 8), y - (dbl ? 16 : 8), 1, 2,
-           SpriteSize_16x16, SpriteColorFormat_256Color,
-           offset256(vramAll_, acid ? 425 : 424, 256), affine, dbl, false, false, false, false);
     oamMain.oamMemory[idx].blendMode = OBJMODE_BLENDED;
 }
 
@@ -864,7 +843,7 @@ void Renderer::drawTopWardRing(int x, int y) {
     if (oamTopIdx_ + 1 >= 128 || x < -32 || x > 288 || y < -32 || y > 224) return;
     for (int i = 0; i < 2; i++) {
         int idx = oamTopIdx_++;
-        oamSet(&oamMain, idx, x - 16, y - 16, 1, 2, SpriteSize_32x32, SpriteColorFormat_256Color,
+        oamSet(&oamMain, idx, x - 16, y - 16, i == 0 ? 2 : 1, 2, SpriteSize_32x32, SpriteColorFormat_256Color,
                offset256(vramAll_, i == 0 ? 420 : 416, 256), -1, false, false, false, false, false);
         if (i == 0) oamMain.oamMemory[idx].blendMode = OBJMODE_BLENDED;
         oamKey_[idx] = i == 0 ? 5000 : 11000; // fill under the player, rim over it
@@ -926,12 +905,12 @@ void Renderer::drawTopBeamLine(int x, int y, int16_t angle, uint32_t glowTint24)
     uint8_t gp = (uint8_t)tintSlot(0x1000000u | (glowTint24 & 0xFFFFFFu));
     if (!gp) gp = 2;
     int idx = oamTopIdx_++;
-    oamSet(&oamMain, idx, x - 8, y - 8, 1, gp, SpriteSize_16x16, SpriteColorFormat_256Color,
+    oamSet(&oamMain, idx, x - 8, y - 8, 2, gp, SpriteSize_16x16, SpriteColorFormat_256Color,
            offset256(vramAll_, 366, 256), affine, false, false, false, false, false);
     oamMain.oamMemory[idx].blendMode = OBJMODE_BLENDED;
     oamKey_[idx] = 5000;
     idx = oamTopIdx_++;
-    oamSet(&oamMain, idx, x - 8, y - 8, 1, 2, SpriteSize_16x16, SpriteColorFormat_256Color,
+    oamSet(&oamMain, idx, x - 8, y - 8, 2, 2, SpriteSize_16x16, SpriteColorFormat_256Color,
            offset256(vramAll_, 365, 256), affine, false, false, false, false, false);
     oamKey_[idx] = 5001;
 }
@@ -1056,8 +1035,11 @@ void Renderer::drawSubItemIcon(int x, int y, int itemIconIdx) {
 }
 
 void Renderer::endFrame() {
-    for (int i = oamTopIdx_; i < 128; i++) oamClearSprite(&oamMain, i);
-    for (int i = oamSubIdx_; i < 128; i++) oamClearSprite(&oamSub, i);
+    // Entries past this frame's sprites only need hiding if they were visible last frame
+    for (int i = oamTopIdx_; i < oamPrevTop_; i++) oamClearSprite(&oamMain, i);
+    for (int i = oamSubIdx_; i < oamPrevSub_; i++) oamClearSprite(&oamSub, i);
+    oamPrevTop_ = oamTopIdx_;
+    oamPrevSub_ = oamSubIdx_;
     flushTints();
     sortOamByDepth();
     oamUpdate(&oamMain);

@@ -47,6 +47,11 @@ void clearTextRect(bool sub, int tx, int ty, int w, int h);
 void drawText(bool sub, int tx, int ty, const char* text, TextColor color = COL_WHITE);
 // Top screen only: label at a pixel position (px,py = top-left of the 5x7 glyph box) with a custom glyph advance (6 = Phaser size-6 text).
 void drawTextPx(int px, int py, const char* text, TextColor color = COL_WHITE, int adv = 6, uint8_t bgIdx = 0);
+// Static-label cache for drawTextPx/drawEllipsePx: when `key` matches the previous frame the composed tiles (still resident in VRAM)
+// are re-applied to the map and true is returned, so the caller skips drawing. Otherwise drawing is recorded until endTextCache().
+bool beginTextCache(uint32_t key);
+void endTextCache();
+void invalidateTextCache();
 void drawEllipsePx(int cx, int cy, int rx, int ry, uint8_t fillIdx, uint8_t strokeIdx, uint8_t pal, uint8_t bgIdx = 0);
 void drawPanel(int tx, int ty, int w, int h, uint8_t pal);
 void drawTextCentered(bool sub, int ty, const char* text, TextColor color = COL_WHITE);

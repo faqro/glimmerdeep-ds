@@ -24,8 +24,11 @@ public:
     }
 
     // Always consumes one value, like SeededRandom.int (even when min == max)
+    // floor(next() * n) == (res * n) >> 32 exactly (res / 2^32 is exact in a double), so the hot integer helpers avoid soft-float.
     int range(int minIncl, int maxIncl) {
-        return (int)(next() * (double)(maxIncl - minIncl + 1)) + minIncl;
+        const int n = maxIncl - minIncl + 1;
+        if (n <= 0) return (int)(next() * (double)n) + minIncl;
+        return (int)(((uint64_t)nextU32() * (uint32_t)n) >> 32) + minIncl;
     }
 
     bool chance(double prob) {
@@ -40,7 +43,7 @@ public:
     template <typename T>
     void shuffle(T* arr, int count) {
         for (int i = count - 1; i > 0; i--) {
-            int j = (int)(next() * (double)(i + 1));
+            int j = (int)(((uint64_t)nextU32() * (uint32_t)(i + 1)) >> 32);
             std::swap(arr[i], arr[j]);
         }
     }
@@ -48,7 +51,7 @@ public:
     template <typename T, size_t N>
     const T& pick(const T (&arr)[N], int count = (int)N) {
         int c = count > 0 ? count : 1;
-        return arr[(int)(next() * (double)c)];
+        return arr[(int)(((uint64_t)nextU32() * (uint32_t)c) >> 32)];
     }
 
 private:

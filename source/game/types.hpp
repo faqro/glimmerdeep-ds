@@ -313,8 +313,10 @@ struct Particle {
     int32_t vxFx = 0;
     int32_t vyFx = 0;
     int16_t lifeMs = 0;
-    int16_t spriteIdx = 0;
-    uint8_t pal = 0;
+    int16_t lifeMaxMs = 1;
+    bool star = false;   // particle_star (5x5) vs particle_spark (3x3)
+    bool shrink = false; // drawn at 0.65x (Phaser scales the drop/fire particles down while they fade)
+    uint32_t color = 0xffffff;
 };
 
 struct PlayerState {

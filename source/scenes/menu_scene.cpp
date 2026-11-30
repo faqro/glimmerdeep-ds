@@ -15,6 +15,7 @@
 SceneManager g_scenes;
 
 void SceneManager::start(SceneId id) {
+    g_save.flushIfDirty();
     current_ = id;
     SceneUi::resetBackdrop();
     g_audio.stopAllGameplayLoops();
@@ -32,6 +33,7 @@ void SceneManager::start(SceneId id) {
 void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturnToMenu) {
     current_ = SceneId::game;
     tutorialReturnToMenu_ = tutorial && tutorialReturnToMenu;
+    runUsedCheats_ = g_save.settings().cheatMode != CheatMode::off;
     SceneUi::setSplash(false);
     SceneUi::resetBackdrop();
     gameSceneEnter(tutorial, seed);
@@ -40,7 +42,7 @@ void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturn
 void SceneManager::finishRun(const RunResult& res) {
     lastResult_ = res;
     g_save.journal().runsAttempted++;
-    if (res.victory) {
+    if (res.victory && !runUsedCheats_) {
         g_save.journal().runsCompleted++;
         g_save.addLeaderboardEntry(res.elapsedMs, res.kills);
         if (g_save.journal().bestSoloTimeMs == 0 || res.elapsedMs < g_save.journal().bestSoloTimeMs) {
@@ -103,9 +105,6 @@ int s_menuFocus = 0;
 constexpr int FIREFLY_COUNT = 20;
 struct Firefly { int xQ8, yQ8, vxQ8, vyQ8, phase; };
 Firefly s_flies[FIREFLY_COUNT];
-int s_previewMs = 0;
-int s_previewFrame = 0;
-int s_glowMs = 0;
 int s_sparkIdx = 0;
 
 void dimSplashPalette() {
@@ -174,20 +173,10 @@ void menuSceneEnter() {
     dimSplashPalette();
     BG_PALETTE_SUB[0] = RGB15(1, 1, 4);
     s_menuFocus = 0;
-    s_previewMs = 0;
-    s_previewFrame = 0;
-    s_glowMs = 0;
     s_sparkIdx = Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE;
     std::srand((unsigned)std::time(nullptr));
     initFireflies();
     Gfx::clearText(false);
-    // Phaser character card (360x270 -> 256x192): panel, preview ellipse, NAME label and the fixed 'Wanderer' name box
-    BG_PALETTE[14 * 16 + 1] = RGB15(31, 31, 31); // palette row 0 is shared with the splash art, so white text uses row 14 here
-    Gfx::drawPanel(3, 7, 11, 12, 14);
-    Gfx::drawEllipsePx(68, 94, 16, 5, 4, 11, 14, 2);
-    Gfx::drawTextBoxed(false, 6, 15, "NAME:", Gfx::COL_PURPLE);
-    Gfx::drawPanel(4, 16, 9, 2, 14);
-    Gfx::drawTextPx(40, 132, "Wanderer", Gfx::COL_SKY, 7, 2);
     redrawMenuSub();
 }
 
@@ -223,19 +212,10 @@ void menuSceneUpdate() {
         if (f.yQ8 < 6 * 256) f.yQ8 = 186 * 256;
         if (f.yQ8 > 186 * 256) f.yQ8 = 6 * 256;
     }
-    s_previewMs += 17;
-    if (s_previewMs >= 350) { s_previewMs -= 350; s_previewFrame ^= 1; }
-    s_glowMs = (s_glowMs + 17) % 3600;
 }
 
 void menuSceneRender() {
     Gfx::g_renderer.beginFrame();
-
-    // Left character card (Phaser centre 96,114 -> DS 68,81): glow pulses 0.18..0.32 over 1800 ms yoyo
-    int t = s_glowMs < 1800 ? s_glowMs : 3600 - s_glowMs;
-    uint32_t glowTint = t < 600 ? 0x1b4d41 : (t < 1200 ? 0x246650 : 0x2f8870);
-    Gfx::g_renderer.drawTopGlow(68, 81, 256, glowTint, true);
-    Gfx::g_renderer.drawTopPlayerSized(68, 81, s_previewFrame, 364); // Phaser setScale(2) x 0.711
 
     for (int i = 0; i < FIREFLY_COUNT; i++) {
         const Firefly& f = s_flies[i];

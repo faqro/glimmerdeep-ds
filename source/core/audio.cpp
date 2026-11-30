@@ -14,6 +14,8 @@ static constexpr int BGM_BASE_PER_1000 = 175;
 static constexpr int BGM_VOL_SHIFT = 12;
 
 static FILE* s_bgmFile = nullptr;
+static FILE* s_bgmFiles[static_cast<int>(MusicTrack::none) + 1] = {};
+static constexpr uint32_t BGM_STREAM_SAMPLES = 2048; // 128 ms at 16 kHz: a slow frame (room load, SD write) must not starve the mixer
 static volatile bool s_bgmPaused = false;
 static int s_bgmVolume = 0; // 0..4096 (1.0)
 static long s_trackPos[static_cast<int>(MusicTrack::none) + 1];
@@ -95,6 +97,7 @@ static LoopFx s_grapple{ SfxId::grapple_reel, 119 };  // 2.00 s
 static LoopFx s_cicada{ SfxId::cicada_loop, 476 };    // 7.97 s
 static LoopFx s_rain{ SfxId::rain_loop, 3010 };       // 50.3 s
 static int s_rainFadeMs = 0; // 0..800, rain fades in/out over 800 ms
+static int s_rainSentVol = -1;
 static LoopFx s_laugh{ SfxId::boss_laugh, 556 };      // 9.30 s
 static uint32_t s_frame = 0;
 static constexpr int RAIN_FADE_TOTAL_MS = 800;
@@ -199,7 +202,7 @@ void AudioSystem::applySettings() {
     for (LoopFx* l : loops) {
         if (l->handle) mmEffectVolume(l->handle, effVolume(sfxDef(l->sfx)));
     }
-    if (s_rain.handle) mmEffectVolume(s_rain.handle, rainVolume());
+    if (s_rain.handle) { s_rainSentVol = rainVolume(); mmEffectVolume(s_rain.handle, s_rainSentVol); }
 }
 
 void AudioSystem::setMusicTrack(MusicTrack track) {
@@ -215,15 +218,16 @@ void AudioSystem::setMusicTrack(MusicTrack track) {
     if (prev == MusicTrack::nyar_boss) stopBossLaughLoop();
 
     s_bgmPaused = true;
-    if (s_bgmFile) {
-        std::fclose(s_bgmFile);
-        s_bgmFile = nullptr;
-    }
+    s_bgmFile = nullptr; // handles stay open per track: re-opening a NitroFS file on every music change stalled the frame
     if (!nitroReady_ || track == MusicTrack::none) return;
 
-    const char* path = trackToPath(track);
-    if (!path) return;
-    s_bgmFile = std::fopen(path, "rb");
+    FILE*& file = s_bgmFiles[static_cast<int>(track)];
+    if (!file) {
+        const char* path = trackToPath(track);
+        if (!path) return;
+        file = std::fopen(path, "rb");
+    }
+    s_bgmFile = file;
     if (!s_bgmFile) return;
 
     // boss / nyar_boss / credits restart from the beginning; other tracks resume where they were paused
@@ -236,7 +240,7 @@ void AudioSystem::setMusicTrack(MusicTrack track) {
     if (!streamOpen_) {
         mm_stream stream{};
         stream.sampling_rate = 16000;
-        stream.buffer_length = 1024;
+        stream.buffer_length = BGM_STREAM_SAMPLES;
         stream.callback = bgmStreamCallback;
         stream.format = MM_STREAM_16BIT_MONO;
         stream.timer = MM_TIMER0;
@@ -269,8 +273,14 @@ void AudioSystem::update() {
         if (s_rainFadeMs < 0) s_rainFadeMs = 0;
     }
     if (s_rain.active || s_rainFadeMs > 0) {
-        if (!s_rain.handle || s_frame >= s_rain.nextFrame) startLoop(s_rain, rainVolume());
-        else mmEffectVolume(s_rain.handle, rainVolume());
+        const int vol = rainVolume();
+        if (!s_rain.handle || s_frame >= s_rain.nextFrame) {
+            startLoop(s_rain, vol);
+            s_rainSentVol = vol;
+        } else if (vol != s_rainSentVol) { // only talk to the ARM7 when the fade/volume actually changed
+            mmEffectVolume(s_rain.handle, vol);
+            s_rainSentVol = vol;
+        }
     } else if (s_rain.handle) {
         mmEffectCancel(s_rain.handle);
         s_rain.handle = 0;

@@ -34,11 +34,14 @@ public:
     SceneId current() const { return current_; }
     const RunResult& lastResult() const { return lastResult_; }
     bool tutorialReturnToMenu() const { return tutorialReturnToMenu_; }
+    // True when the current run started with any cheat enabled (never recorded on the leaderboard / best time)
+    bool runUsedCheats() const { return runUsedCheats_; }
 
 private:
     SceneId current_ = SceneId::menu;
     RunResult lastResult_{};
     bool tutorialReturnToMenu_ = false;
+    bool runUsedCheats_ = false;
 };
 
 extern SceneManager g_scenes;

@@ -61,9 +61,9 @@ struct FlameP {
     int16_t life = 0, maxLife = 1;
     int16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     uint8_t kind = 0;
-    uint8_t pal = 3;
+    uint32_t color = 0xff9f1c;
 };
-constexpr int W_MAX_FLAMES = 16;
+constexpr int W_MAX_FLAMES = 24;
 FlameP s_flames[W_MAX_FLAMES];
 int s_flameFxAccumMs = 0;
 int s_flameDmgTickMs = 0;
@@ -203,8 +203,8 @@ Projectile* wNewProj(fx32 x, fx32 y, int16_t ang, int speedPx, int dmgQ4, int16_
     return nullptr;
 }
 
-void wSpawnSpores(int x, int y, int16_t bounceAng, int excludeIdx) {
-    spawnParticles(x, y, 5, wProjSpr("proj_orb"), 4);
+void wSpawnSpores(int x, int y, int16_t bounceAng, int excludeIdx, uint32_t color) {
+    spawnBurst(x, y, color, 5);
     static constexpr int16_t kOff[3] = { -1460, 0, 1460 }; // +/-0.28 rad
     for (int k = 0; k < 3; k++) {
         Projectile* p = wNewProj(toFx(x), toFx(y), (int16_t)(bounceAng + kOff[k]), 175, 4, 900, wProjSpr("proj_orb"), 0xf472b6, 166);
@@ -215,7 +215,7 @@ void wSpawnSpores(int x, int y, int16_t bounceAng, int excludeIdx) {
 }
 
 void wSpawnStarShards(int x, int y, int excludeIdx) {
-    spawnParticles(x, y, 12, wProjSpr((wRand() & 1) ? "particle_star" : "particle_spark"), 3);
+    spawnStarShatterParticles(x, y);
     int16_t base = (int16_t)(wRand() & 0x7FFF);
     for (int k = 0; k < 6; k++) {
         int jitter = wRandRange(-782, 782); // +/-0.15 rad
@@ -231,22 +231,33 @@ void wSpawnShockExplosion(RoomData& r, int x, int y, int directIdx) {
     s_shockRingMs = 210;
     s_shockRingX = x;
     s_shockRingY = y;
-    spawnParticles(x, y, 7, 1);
+    spawnBurst(x, y, 0x6ef3ff, 7);
     for (int i = 0; i < r.enemyCount; i++) {
         auto& o = r.enemies[i];
         if (!o.alive || i == directIdx) continue;
         if (iDistSq(o.x - x, o.y - y) <= 38 * 38) {
-            spawnParticles(o.x, o.y, 3, 1);
+            spawnBurst(o.x, o.y, 0x6ef3ff, 3);
             wDamage(r, o, 4);
         }
     }
 }
 
-void wSpawnFlame(int x0, int y0, int x1, int y1, int durMs, uint8_t kind, uint8_t pal) {
+constexpr uint32_t kFireColors[4] = { 0xff4500, 0xff6b35, 0xff9f1c, 0xffe066 };
+
+void wSpawnFlame(int x0, int y0, int x1, int y1, int durMs, uint8_t kind, uint32_t color) {
     for (auto& f : s_flames) {
         if (f.active) continue;
-        f = { true, (int16_t)durMs, (int16_t)durMs, (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, kind, pal };
+        f = { true, (int16_t)durMs, (int16_t)durMs, (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, kind, color };
         return;
+    }
+}
+
+// Phaser spawnFireParticles (reduced quality: half the count, min 1): embers rise 10..18px over 240..360ms.
+void spawnFireParticles(int x, int y, int count) {
+    const int n = std::max(1, count / 2);
+    for (int i = 0; i < n; i++) {
+        int sx = x + wRandRange(-5, 5), sy = y + wRandRange(-4, 4);
+        wSpawnFlame(sx, sy, sx + wRandRange(-4, 4), sy - wRandRange(10, 18), wRandRange(240, 360), (uint8_t)(i & 1), kFireColors[wRand() & 3]);
     }
 }
 
@@ -291,19 +302,31 @@ bool wProjHitsWall(Projectile& pr, RoomData& r, fx32 prevX, fx32 prevY, bool& hi
     return true;
 }
 
+// Phaser burst colour for a projectile (p.color): exact tint when it has one, else the closest colour of its palette row.
+uint32_t wProjColor(const Projectile& pr) {
+    if (pr.tint24) return pr.tint24;
+    switch (pr.pal) {
+        case 3: return 0xffe066;
+        case 4: return 0x6ef3ff;
+        case 5: return 0x66ffd9;
+        case 6: return 0xff75c3;
+        default: return 0xffffff;
+    }
+}
+
 void wProjSolidEffects(Projectile& pr, RoomData& r, fx32 prevX, fx32 prevY) {
     int x = toInt(pr.xFx), y = toInt(pr.yFx);
     if (pr.isBomb) {
         detonateBombAt(r, x, y);
     } else {
         if (pr.slimeSplatter) spawnSlimeSplatter(toInt(prevX), toInt(prevY), false);
-        spawnParticles(x, y, 3, 1, pr.pal);
+        spawnBurst(x, y, wProjColor(pr), 3);
     }
     if (pr.arrow) g_audio.playSfx(SfxId::arrow_hit);
     pr.active = false;
 }
 
-void updatePlayerProjectile(Projectile& pr, RoomData& r) {
+ITCM_CODE void updatePlayerProjectile(Projectile& pr, RoomData& r) {
     // Steering / spin
     if (pr.homing) {
         int bestD = 0x7FFFFFFF, bi = -1;
@@ -359,7 +382,7 @@ void updatePlayerProjectile(Projectile& pr, RoomData& r) {
                 fx32 rvx = hitX ? -pr.vxFx : pr.vxFx;
                 fx32 rvy = hitY ? -pr.vyFx : pr.vyFx;
                 pr.active = false;
-                wSpawnSpores(toInt(prevX), toInt(prevY), fxAtan2(rvy, rvx), -1);
+                wSpawnSpores(toInt(prevX), toInt(prevY), fxAtan2(rvy, rvx), -1, pr.tint24 ? pr.tint24 : 0xf472b6);
                 return;
             }
             if (pr.bounces > 0) {
@@ -402,7 +425,7 @@ void updatePlayerProjectile(Projectile& pr, RoomData& r) {
                 ep.vxFx = 0;
                 ep.vyFx = 0;
                 ep.lifeMs = 2000;
-                spawnParticles(toInt(ep.xFx), toInt(ep.yFx), 4, 1, 5);
+                spawnBurst(toInt(ep.xFx), toInt(ep.yFx), 0x6ef3ff, 4);
                 pr.active = false;
                 return;
             }
@@ -440,7 +463,7 @@ void updatePlayerProjectile(Projectile& pr, RoomData& r) {
         if (pr.burns) {
             e.burnMs = 3000;
             e.burnTickMs = 0;
-            spawnParticles(e.x, e.y, 5, 1, 3);
+            spawnBurst(e.x, e.y, 0xff6b35, 5);
         }
         if (pr.slimeSplatter) spawnSlimeSplatter(e.x, e.y, false);
         int finalDmg = pr.damage;
@@ -457,7 +480,7 @@ void updatePlayerProjectile(Projectile& pr, RoomData& r) {
             s_voidRiftX = ex;
             s_voidRiftY = ey + 3;
             s_voidRiftRadius = eBoss ? 22 : 15;
-            spawnParticles(ex, ey + 3, 6, wProjSpr("proj_orb"), 6);
+            spawnBurst(ex, ey + 3, 0xff47b6, 6);
         }
         if (pr.shockBlast) wSpawnShockExplosion(r, px, py, i);
         if (pr.splitSpore) {
@@ -476,7 +499,7 @@ void updatePlayerProjectile(Projectile& pr, RoomData& r) {
                     bounceAng = fxAtan2(-pr.vyFx, -pr.vxFx);
                 }
             }
-            wSpawnSpores(px, py, bounceAng, i);
+            wSpawnSpores(px, py, bounceAng, i, pr.tint24 ? pr.tint24 : 0xf472b6);
         }
         if (!pr.boomerang) {
             pr.active = false;
@@ -507,7 +530,7 @@ void wCloudbreakerStart(RoomData& r, int px, int py, int16_t ang, bool alreadyCo
 
 // Called when a tremor step triggers: 2 dmg to foes in reach, first hit consumes a use
 void wCloudbreakerStepHit(RoomData& r, int x, int y) {
-    spawnParticles(x, y, 2, 1, (s_cbStepSeq++ & 1) ? 0 : 4);
+    spawnBurst(x, y, (s_cbStepSeq++ & 1) ? 0x94a3b8 : 0xb8a1ff, 2);
     bool hit = false;
     for (int i = 0; i < r.enemyCount; i++) {
         auto& e = r.enemies[i];
@@ -549,7 +572,7 @@ void wHornChain(RoomData& r, int firstHit, int px, int py, int16_t ang, int dmgQ
     while (cur >= 0) {
         chained |= (1u << cur);
         int cx = r.enemies[cur].x, cy = r.enemies[cur].y;
-        spawnParticles(cx, cy, 6, 1);
+        spawnBurst(cx, cy, 0x6ef3ff, 6);
         bool isMeleeHit = (cur == firstHit) && meleeFirst;
         wDamage(r, r.enemies[cur], isMeleeHit ? dmgQ4 : 20, isMeleeHit ? ang : -1);
         int next = -1, bestD = 0x7FFFFFFF;
@@ -639,9 +662,9 @@ void wMeleeAttack(const Data::WeaponDef* w, int slotIdx, RoomData& r) {
                 pr.lifeMs = std::max<int16_t>(pr.lifeMs, 1400);
                 pr.hitMask = 0;
                 pr.angle = fxAtan2(pr.vyFx, pr.vxFx);
-                spawnParticles(pxp, pyp, 4, 1, 0);
+                spawnBurst(pxp, pyp, 0x6ef3ff, 4);
             } else {
-                spawnParticles(pxp, pyp, 4, 1, 3);
+                spawnBurst(pxp, pyp, 0xffd275, 4);
                 pr.active = false;
             }
         }
@@ -675,10 +698,10 @@ void wMeleeAttack(const Data::WeaponDef* w, int slotIdx, RoomData& r) {
             e.burnTickMs = 0;
         }
         if (isWhip && !e.isBoss) {
-            spawnParticles(e.x, e.y, 4, 1, 5);
+            spawnBurst(e.x, e.y, 0x34d399, 4);
             wQueueWhipPull(r, i, px, py);
         }
-        if (isPierce) spawnParticles(e.x, e.y, 4, 1, isRapier ? 3 : (isGlaive ? 0 : 4));
+        if (isPierce) spawnBurst(e.x, e.y, isRapier ? 0xffe066 : (isGlaive ? 0x70f8ff : 0x8b5cf6), 4);
         wDamage(r, e, dmgQ4, (isHeavy || isFork) ? (((int)ang) & 0x7FFF) : -1, true);
         hitAny = true;
     }
@@ -713,7 +736,7 @@ void wMeleeAttack(const Data::WeaponDef* w, int slotIdx, RoomData& r) {
                 int ny = clampInt(e.y + toInt(fxSin(eAng) * 11), 22, std::max(22, H - 22));
                 if (!isTileSolid(r, nx / TILE_SIZE, e.y / TILE_SIZE)) { e.x = (int16_t)nx; e.xFx = toFx(nx); }
                 if (!isTileSolid(r, e.x / TILE_SIZE, ny / TILE_SIZE)) { e.y = (int16_t)ny; e.yFx = toFx(ny); }
-                spawnParticles(e.x, e.y, 3, 1, 4);
+                spawnBurst(e.x, e.y, 0xc084fc, 3);
             }
         }
     }
@@ -747,7 +770,7 @@ void wFrostNeedle(const Data::WeaponDef& w, RoomData& r, int speed) {
         if (perp < 0) perp = -perp;
         int pad = e.isBoss ? 14 : 9;
         if (along >= -4 && along <= needleReach + pad && perp <= (e.isBoss ? 15 : 10)) {
-            spawnParticles(e.x, e.y, 4, 1, 0);
+            spawnBurst(e.x, e.y, 0x9bf6ff, 4);
             wDamage(r, e, w.damageQ4, -1, true);
         }
     }
@@ -768,7 +791,7 @@ void wThunderRod(const Data::WeaponDef& w, RoomData& r) {
     int boltLen = wRayReach(r, px, py, c, s, w.range, 4);
     int endX = px + toInt(c * boltLen), endY = py + toInt(s * boltLen);
     wSpawnBolt(px, py, endX, endY);
-    spawnParticles(endX, endY, 5, wProjSpr("particle_spark"), 0);
+    spawnBurst(endX, endY, 0x6ef3ff, 5);
     for (int i = 0; i < r.enemyCount; i++) {
         auto& e = r.enemies[i];
         if (!e.alive) continue;
@@ -779,7 +802,7 @@ void wThunderRod(const Data::WeaponDef& w, RoomData& r) {
         int perp = (-s * dx + c * dy) >> FX_SHIFT;
         if (perp < 0) perp = -perp;
         if (perp <= (e.isBoss ? 22 : 16)) {
-            spawnParticles(e.x, e.y, 5, wProjSpr("particle_spark"), 0);
+            spawnBurst(e.x, e.y, 0x6ef3ff, 5);
             wDamage(r, e, w.damageQ4);
         }
     }
@@ -795,7 +818,7 @@ void wNecromancy(const Data::WeaponDef& w, int slotIdx, RoomData& r) {
         int sx = clampInt(px + kSpawnOff[idx][0], 24, std::max(24, W - 24));
         int sy = clampInt(py + kSpawnOff[idx][1], 24, std::max(24, H - 24));
         s_skeletons[idx] = { true, toFx(sx), toFx(sy), 10, 0, 0, (int8_t)idx, false };
-        spawnParticles(sx, sy, 5, 1, 4);
+        spawnBurst(sx, sy, 0xc084fc, 5);
         raised++;
     }
     if (raised == 0) {
@@ -937,7 +960,7 @@ void wUpdateTimers(RoomData& r) {
         s_axeImpactMs -= W_DT;
         if (s_axeImpactMs <= 0) {
             triggerShake(95, 2);
-            spawnParticles(s_axeImpactX, s_axeImpactY, 6, 1, 4);
+            spawnBurst(s_axeImpactX, s_axeImpactY, 0xa855f7, 6);
         }
     }
     for (auto& b : s_wBolts) {
@@ -981,8 +1004,7 @@ void wUpdateTimers(RoomData& r) {
         for (int i = 0; i < r.enemyCount; i++) {
             auto& e = r.enemies[i];
             if (!e.alive || e.burnMs <= 0) continue;
-            int dx = wRandRange(-6, 6);
-            wSpawnFlame(e.x + dx, e.y + 2, e.x + dx + wRandRange(-4, 4), e.y - wRandRange(8, 14), wRandRange(240, 360), (uint8_t)(wRand() & 1), 3);
+            spawnFireParticles(e.x, e.y, 2);
         }
     }
     // Prism wand beams: 500ms charge then 250ms piercing white laser, anchored to the player
@@ -1000,7 +1022,7 @@ void wUpdateTimers(RoomData& r) {
         b.fxAccumMs += W_DT;
         if (b.fxAccumMs >= 95) {
             b.fxAccumMs = 0;
-            spawnParticles(px + toInt(c * len), py + toInt(s * len), 2, 1, 1);
+            spawnBurst(px + toInt(c * len), py + toInt(s * len), 0xffffff, 2);
         }
         for (int i = 0; i < r.enemyCount; i++) {
             auto& e = r.enemies[i];
@@ -1059,7 +1081,7 @@ void wUpdateHeldWeapons(RoomData& r) {
         s_beamFxAccumMs += W_DT;
         if (s_beamFxAccumMs >= 95) {
             s_beamFxAccumMs = 0;
-            spawnParticles(s_beamEndX, s_beamEndY, 1, wProjSpr("particle_star"), 3);
+            spawnFireParticles(s_beamEndX, s_beamEndY, 1);
         }
         if (hitIdx >= 0) {
             auto& he = r.enemies[hitIdx];
@@ -1101,7 +1123,7 @@ void wUpdateHeldWeapons(RoomData& r) {
                 int16_t a = (int16_t)(s_player.aimAngle + wRandRange(-1830, 1830)); // +/-0.2 rad
                 int travel = std::max(12, (maxReach * wRandRange(75, 100)) / 100);
                 int x0 = px + toInt(fxCos(a) * 8), y0 = py + toInt(fxSin(a) * 8);
-                wSpawnFlame(x0, y0, px + toInt(fxCos(a) * travel), py + toInt(fxSin(a) * travel), wRandRange(200, 310), (uint8_t)i, (wRand() & 3) == 3 ? 0 : 3);
+                wSpawnFlame(x0, y0, px + toInt(fxCos(a) * travel), py + toInt(fxSin(a) * travel), wRandRange(200, 310), (uint8_t)i, kFireColors[wRand() & 3]);
             }
         }
         int hits[MAX_ROOM_ENEMIES];
@@ -1189,8 +1211,8 @@ void renderWeaponFx(int camX, int camY, int px, int py) {
         int ease = 256 - (inv * inv) / 256; // Quad.Out
         int x = f.x0 + ((f.x1 - f.x0) * ease) / 256;
         int y = f.y0 + ((f.y1 - f.y0) * ease) / 256;
-        if (t > 200 && (s_frame & 1)) continue;
-        Gfx::g_renderer.drawTopProj(x - camX, y - camY, wProjSpr(f.kind ? "particle_star" : "particle_spark"), 0, false, f.pal, t > 130);
+        if (!particleVisible(f.life, f.maxLife, (int)(&f - s_flames))) continue;
+        Gfx::g_renderer.drawTopParticle(x - camX, y - camY, f.kind != 0, f.color, t > 128);
     }
     if (s_shockRingMs > 0) {
         int elapsed = 210 - s_shockRingMs;

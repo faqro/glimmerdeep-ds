@@ -142,6 +142,9 @@ void SaveManager::load() {
 void SaveManager::persist() {
     data_.version = 4;
     data_.checksum = checksumOf(data_);
+    dirty_ = false;
+    if (data_.checksum == lastWrittenChecksum_) return; // nothing changed since the last write
+    lastWrittenChecksum_ = data_.checksum;
     if (fatReady_) {
         FILE* f = std::fopen(SAVE_PATH, "wb");
         if (f) {
@@ -177,7 +180,7 @@ void SaveManager::discoverEnemy(const char* id) {
             if ((data_.journal.enemiesDiscovered & bit) == 0) {
                 data_.journal.enemiesDiscovered |= bit;
                 data_.journal.enemyOrder[data_.journal.enemyOrderCount++] = (uint8_t)i;
-                persist();
+                dirty_ = true;
             }
             return;
         }
@@ -192,7 +195,7 @@ void SaveManager::discoverBoss(const char* id) {
             if ((data_.journal.bossesDiscovered & bit) == 0) {
                 data_.journal.bossesDiscovered |= bit;
                 data_.journal.bossOrder[data_.journal.bossOrderCount++] = (uint8_t)i;
-                persist();
+                dirty_ = true;
             }
             return;
         }
@@ -206,7 +209,7 @@ void SaveManager::discoverItem(const char* id) {
     if (u < WEAPON_COUNT) data_.journal.weaponsDiscovered |= (1ULL << u);
     else data_.journal.itemsDiscovered |= (1ULL << (u - WEAPON_COUNT));
     data_.journal.itemOrder[data_.journal.itemOrderCount++] = (uint8_t)u;
-    persist();
+    dirty_ = true;
 }
 
 bool SaveManager::isItemDiscovered(int u) const {

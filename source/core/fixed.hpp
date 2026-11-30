@@ -30,14 +30,16 @@ inline int32_t fxAtanOctant(int32_t t) {
 }
 
 // Fast integer atan2 returning libnds binary radians (0..32767)
-inline int16_t fxAtan2(int32_t dy, int32_t dx) {
+[[gnu::noinline]] inline int16_t fxAtan2(int32_t dy, int32_t dx) {
     if (dx == 0 && dy == 0) return 0;
     int32_t ax = std::abs(dx);
     int32_t ay = std::abs(dy);
     int32_t ang; // angle within the first quadrant
-    bool steep = ay > ax;
-    if (!steep) ang = fxAtanOctant((int32_t)(((int64_t)ay * 4096) / ax));
-    else ang = BRAD_QUARTER - fxAtanOctant((int32_t)(((int64_t)ax * 4096) / ay));
+    // Q12 ratio of the smaller to the larger magnitude: exact in 32 bits (hardware divider) unless the operand is huge
+    const bool steep = ay > ax;
+    const int32_t num = steep ? ax : ay, den = steep ? ay : ax;
+    const int32_t t = num < (1 << 19) ? div32(num << 12, den) : (int32_t)(((int64_t)num * 4096) / den);
+    ang = steep ? BRAD_QUARTER - fxAtanOctant(t) : fxAtanOctant(t);
     int32_t res;
     if (dx >= 0) res = dy >= 0 ? ang : BRAD_FULL - ang;
     else res = dy >= 0 ? BRAD_HALF - ang : BRAD_HALF + ang;

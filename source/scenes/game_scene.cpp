@@ -82,10 +82,8 @@ struct WindStreak {
     int16_t maxLifeMs = 700;
 };
 static constexpr int MAX_RAIN_DROPS = 28;
+static constexpr int RAIN_DROPS_ACTIVE = MAX_RAIN_DROPS / 2; // DS shows half of Phaser-style rain density
 static constexpr int MAX_WIND_STREAKS = 16;
-struct RainSplash { bool active = false; int16_t x = 0, y = 0, lifeMs = 0; };
-static constexpr int MAX_RAIN_SPLASHES = 8;
-static RainSplash s_rainSplashes[MAX_RAIN_SPLASHES];
 static RainDrop s_rainDrops[MAX_RAIN_DROPS];
 static WindStreak s_windStreaks[MAX_WIND_STREAKS];
 static uint32_t s_floorWeatherElapsedMs = 0;
@@ -197,6 +195,7 @@ static bool s_grappleWallHit = false;
 static int s_voidRiftMs = 0;
 static int s_voidRiftX = 0, s_voidRiftY = 0, s_voidRiftRadius = 15;
 static uint32_t s_frame = 0;
+static uint32_t s_lastSaveFrame = 0;
 // Phaser delta at 60 Hz averages 16.67 ms: the DS (60 fps frames) ticks timers with the same 17/17/16 cadence as enemies
 static inline int frameDtMs() { return (s_frame % 3 == 2) ? 16 : 17; }
 static char s_prompt[48] = "";
@@ -224,7 +223,6 @@ static void initFloorWeather() {
     s_acidRainDmgTimerMs = 3500;
     s_playerWindSlowMs = 0;
     for (auto& d : s_rainDrops) d.active = false;
-    for (auto& sp : s_rainSplashes) sp.active = false;
     for (auto& w : s_windStreaks) w.active = false;
 
     struct RC { uint8_t gx, gy; };
@@ -285,25 +283,81 @@ static void showToast(const char* msg, Gfx::TextColor col = Gfx::COL_MINT) {
     s_toastMs = 2600;
 }
 
-static void spawnParticles(int x, int y, int count, int spriteIdx = 1, uint8_t pal = 0) {
-    int cap = g_save.settings().fullParticles ? count : std::max(1, count / 2);
-    for (int i = 0; i < cap; i++) {
-        for (auto& p : s_parts) {
-            if (!p.active) {
-                p.active = true;
-                p.xFx = toFx(x);
-                p.yFx = toFx(y);
-                int16_t ang = (int16_t)((i * BRAD_FULL) / (cap > 0 ? cap : 1) + (s_frame * 713));
-                int dist = 10 + (int)((s_frame * 7u + (uint32_t)i * 5u + (uint32_t)x) % 17u); // Phaser: 10..26px over 280ms
-                p.vxFx = (fxCos(ang) * dist) / 17;
-                p.vyFx = (fxSin(ang) * dist) / 17;
-                p.lifeMs = 280;
-                p.spriteIdx = (int16_t)((spriteIdx == 1) ? ((i % 2 == 0) ? 1 : 0) : spriteIdx);
-                p.pal = pal;
-                break;
-            }
-        }
+static uint32_t s_partRng = 0x9E3779B9u;
+static uint32_t partRand() {
+    s_partRng ^= s_partRng << 13;
+    s_partRng ^= s_partRng >> 17;
+    s_partRng ^= s_partRng << 5;
+    return s_partRng;
+}
+
+static Particle* newParticle() {
+    for (auto& p : s_parts) {
+        if (!p.active) return &p;
     }
+    return nullptr;
+}
+
+// One particle travelling (dx, dy) px over lifeMs (linear, fading out like Phaser's alpha tween).
+static void emitParticle(int x, int y, int dx, int dy, int lifeMs, uint32_t color, bool star, bool shrink = false) {
+    Particle* p = newParticle();
+    if (!p) return;
+    const int frames = std::max(1, (lifeMs * 60 + 500) / 1000);
+    p->active = true;
+    p->xFx = toFx(x);
+    p->yFx = toFx(y);
+    p->vxFx = (toFx(dx)) / frames;
+    p->vyFx = (toFx(dy)) / frames;
+    p->lifeMs = (int16_t)lifeMs;
+    p->lifeMaxMs = (int16_t)lifeMs;
+    p->star = star;
+    p->shrink = shrink;
+    p->color = color;
+}
+
+// Phaser GameScene.spawnParticles: star/spark alternate (even index = star), each flies 10..26px in a random direction and fades
+// over 280ms. The DS always uses the 'reduced' particle quality: half the count (min 1).
+static void spawnBurst(int x, int y, uint32_t color, int count) {
+    const int n = std::max(1, count / 2);
+    for (int i = 0; i < n; i++) {
+        const int16_t ang = (int16_t)(partRand() & 0x7FFF);
+        const int dist = 10 + (int)(partRand() % 17u);
+        emitParticle(x, y, toInt(fxCos(ang) * dist), toInt(fxSin(ang) * dist), 280, color, (i & 1) == 0);
+    }
+}
+
+// Phaser spawnStarShatterParticles (12 pieces, 6 on DS): shrinking multi-colour shards, 14..30px over 240..360ms.
+static void spawnStarShatterParticles(int x, int y) {
+    static constexpr uint32_t kCol[4] = { 0xffe066, 0xffd275, 0xffffff, 0xff9f1c };
+    for (int i = 0; i < 6; i++) {
+        const int16_t ang = (int16_t)((i * BRAD_FULL) / 6 + (int)(partRand() % 2048u) - 1024);
+        const int dist = 14 + (int)(partRand() % 17u);
+        emitParticle(x, y, toInt(fxCos(ang) * dist), toInt(fxSin(ang) * dist), 240 + (int)(partRand() % 121u), kCol[i % 4], (i & 1) == 0, true);
+    }
+}
+
+// Phaser spawnSlimeDropParticle: a tiny green drop falling 5..9px over 260..380ms.
+static void spawnSlimeDropParticle(int x, int y) {
+    static constexpr uint32_t kCol[3] = { 0x55ff88, 0x80ed99, 0x38b000 };
+    emitParticle(x + (int)(partRand() % 11u) - 5, y + (int)(partRand() % 7u) - 2, 0, 5 + (int)(partRand() % 5u), 260 + (int)(partRand() % 121u), kCol[partRand() % 3u], false, true);
+}
+
+// Red embers shed by a burning player: fly up within a 120 degree arc (+/-60 from straight up) over 240..360ms.
+static void spawnPlayerBurnParticles(int x, int y, int count) {
+    constexpr int kUp = BRAD_FULL * 3 / 4;
+    constexpr int kHalfArc = BRAD_FULL / 6; // 60 degrees
+    for (int i = 0; i < count; i++) {
+        const int16_t ang = (int16_t)(kUp + (int)(partRand() % (2u * kHalfArc + 1u)) - kHalfArc);
+        const int dist = 10 + (int)(partRand() % 9u);
+        emitParticle(x + (int)(partRand() % 9u) - 4, y + (int)(partRand() % 7u) - 3, toInt(fxCos(ang) * dist), toInt(fxSin(ang) * dist),
+                     240 + (int)(partRand() % 121u), 0xff2a1a, (i & 1) == 0);
+    }
+}
+
+// Fade-out dither: the DS has no per-sprite alpha, so a particle is drawn on a shrinking share of frames as its life runs out.
+static bool particleVisible(int lifeMs, int lifeMaxMs, int salt) {
+    const int keep = std::max(1, (lifeMs * 4 + lifeMaxMs - 1) / lifeMaxMs);
+    return (int)((s_frame + (uint32_t)salt) & 3u) < keep;
 }
 
 static bool areAllLevel7ChambersCleared() {
@@ -318,7 +372,17 @@ static bool areAllLevel7ChambersCleared() {
     return count >= 8;
 }
 
-static bool isTileSolid(const RoomData& r, int tx, int ty) {
+// Static solid tiles of the room being played (pillars, template/puzzle obstacles, test divider) are cached in a bitmap built on first
+// use; crates, push blocks and the border doorways still depend on live state and are evaluated on top of it.
+static constexpr int SOLID_MAX_DIM = 48;
+static uint8_t s_solidBits[SOLID_MAX_DIM][SOLID_MAX_DIM / 8] DTCM_BSS;
+static uint8_t s_crateBits[SOLID_MAX_DIM][SOLID_MAX_DIM / 8] DTCM_BSS;
+static const RoomData* s_solidRoom = nullptr;
+static bool s_solidHasBlocks = false;
+
+static inline bool solidBit(const uint8_t (*m)[SOLID_MAX_DIM / 8], int tx, int ty) { return (m[ty][tx >> 3] >> (tx & 7)) & 1; }
+
+static bool isTileSolidSlow(const RoomData& r, int tx, int ty) {
     const int w = r.widthTiles, h = r.heightTiles;
     if (tx < 0 || ty < 0 || tx >= w || ty >= h) return true;
     if (tx == 0 || ty == 0 || tx == w - 1 || ty == h - 1) {
@@ -333,6 +397,36 @@ static bool isTileSolid(const RoomData& r, int tx, int ty) {
     if (templatePillarAt(r, tx, ty)) return true;
     if ((r.type == RoomType::puzzle || r.type == RoomType::secret) && (puzzleTileSolid(r, tx, ty) || puzzleBlockSolid(r, tx, ty))) return true;
     return false;
+}
+
+static void buildSolidMap(const RoomData& r) {
+    std::memset(s_solidBits, 0, sizeof(s_solidBits));
+    std::memset(s_crateBits, 0, sizeof(s_crateBits));
+    const int w = std::min<int>(r.widthTiles, SOLID_MAX_DIM), h = std::min<int>(r.heightTiles, SOLID_MAX_DIM);
+    for (int ty = 1; ty < h - 1; ty++) {
+        for (int tx = 1; tx < w - 1; tx++) {
+            bool solid = (r.isTestRoom && tx == TEST_DIVIDER_TX && (ty < 14 || ty > 18)) || bigPillarAt(r, tx, ty) ||
+                         tutorialPillarAt(r, tx, ty) || templatePillarAt(r, tx, ty) ||
+                         ((r.type == RoomType::puzzle || r.type == RoomType::secret) && puzzleTileSolid(r, tx, ty));
+            if (solid) s_solidBits[ty][tx >> 3] |= (uint8_t)(1u << (tx & 7));
+        }
+    }
+    forEachRoomCrate(r, [&](int, int tx, int ty) {
+        if (tx > 0 && ty > 0 && tx < w - 1 && ty < h - 1) s_crateBits[ty][tx >> 3] |= (uint8_t)(1u << (tx & 7));
+        return false;
+    });
+    s_solidHasBlocks = (r.type == RoomType::puzzle || r.type == RoomType::secret) && r.puzzleKind == PuzzleKind::block_push;
+    s_solidRoom = &r;
+}
+
+ITCM_CODE static bool isTileSolid(const RoomData& r, int tx, int ty) {
+    const int w = r.widthTiles, h = r.heightTiles;
+    if ((unsigned)tx >= (unsigned)w || (unsigned)ty >= (unsigned)h) return true;
+    if (tx == 0 || ty == 0 || tx == w - 1 || ty == h - 1 || w > SOLID_MAX_DIM || h > SOLID_MAX_DIM) return isTileSolidSlow(r, tx, ty);
+    if (s_solidRoom != &r) buildSolidMap(r);
+    if (solidBit(s_solidBits, tx, ty)) return true;
+    if (solidBit(s_crateBits, tx, ty) && crateSolidAt(r, tx, ty)) return true;
+    return s_solidHasBlocks && puzzleBlockSolid(r, tx, ty);
 }
 
 // Phaser draw25DWallTile uses a taller wall face when another solid wall tile sits directly below.
@@ -512,6 +606,13 @@ static void resetTransientEffects() {
 }
 
 static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
+    s_solidRoom = nullptr;
+    // Pending journal progress is written here (room changes already hitch), but at most every 30 s: an SD / EEPROM / flash write
+    // blocks for 80 ms .. 1 s on real hardware. Pausing, run end and scene changes always flush.
+    if (s_frame - s_lastSaveFrame >= 1800) {
+        s_lastSaveFrame = s_frame;
+        g_save.flushIfDirty();
+    }
     s_player.gx = (int8_t)gx;
     s_player.gy = (int8_t)gy;
     s_player.xFx = toFx(spawnX);
@@ -616,6 +717,7 @@ static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
         }
     }
 
+    s_solidRoom = nullptr;
     buildRoomTilemap();
     redrawSubScreen();
 }
@@ -722,8 +824,9 @@ static void damageSkeleton(SummonedSkeleton& sk, int dmg) {
     sk.hp -= (int16_t)dmg;
     sk.hitFlashMs = 140;
     int sx = toInt(sk.xFx), sy = toInt(sk.yFx);
+    spawnBurst(sx, sy, 0xe2e8f0, 4);
     if (sk.hp <= 0) {
-        spawnParticles(sx, sy, 8, 1, 4);
+        spawnBurst(sx, sy, 0xc084fc, 8);
         sk.active = false;
     }
 }
@@ -740,7 +843,7 @@ static void onPlayerZeroHp() {
         s_player.xFx = toFx(safeX);
         s_player.yFx = toFx(safeY);
         g_audio.playSfx(SfxId::heal);
-        spawnParticles(safeX, safeY, 10, 1);
+        spawnBurst(safeX, safeY, 0x66ffd9, 10);
         showToast("Respawned in room! Full HP restored.", Gfx::COL_MINT);
         return;
     }
@@ -778,7 +881,7 @@ static void damagePlayer(int dmg) {
         s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + 2);
         s_player.invulnMs = 800;
         g_audio.playSfx(SfxId::heal);
-        spawnParticles(toInt(s_player.xFx), toInt(s_player.yFx), 10, 1);
+        spawnBurst(toInt(s_player.xFx), toInt(s_player.yFx), 0xff47b6, 10);
         showToast("Everheart Core blocked & healed!", Gfx::COL_PINK);
         redrawSubScreen();
         return;
@@ -844,15 +947,7 @@ static void detonateBombAt(RoomData& r, int bx, int by) {
 }
 
 static int iSqrt32(int32_t v) {
-    if (v <= 0) return 0;
-    uint32_t op = (uint32_t)v, res = 0, one = 1u << 30;
-    while (one > op) one >>= 2;
-    while (one != 0) {
-        if (op >= res + one) { op -= res + one; res = (res >> 1) + one; }
-        else { res >>= 1; }
-        one >>= 2;
-    }
-    return (int)res;
+    return v <= 0 ? 0 : (int)sqrt32((uint32_t)v); // hardware square root unit: exact floor(sqrt(v))
 }
 
 static void spawnPlayerProj(int16_t ang, int speedPxPerSec, int dmgQ4, int16_t lifeMs, int16_t bounces, bool boomerang, bool homing, bool explosive, int16_t spriteIdx, bool isBomb = false, bool isBubble = false, bool freezes = false, bool starShatter = false, bool splitSpore = false, bool isMusicNote = false, bool voidRift = false, bool cometBoost = false, bool slows = false, bool slimeSplatter = false, int8_t ignoreEnemyIdx = -1, uint8_t pal = 0) {
@@ -899,6 +994,8 @@ static void spawnPlayerProj(int16_t ang, int speedPxPerSec, int dmgQ4, int16_t l
         }
     }
 }
+
+namespace { void spawnFireParticles(int x, int y, int count); } // game_weapons.inc
 
 #include "game_items.inc"
 #include "game_weapons.inc"
@@ -1055,7 +1152,7 @@ static void handlePauseInput() {
         case GameHud::PAUSE_BTN_AUDIO:
             g_save.settings().muted = !g_save.settings().muted;
             g_audio.applySettings();
-            g_save.persist();
+            g_save.markDirty();
             redrawSubScreen();
             break;
         case GameHud::PAUSE_BTN_SKIP:
@@ -1150,7 +1247,7 @@ static void updatePlayerMotion(RoomData& r) {
         s_player.dodgeVxFx = (ddx * dashSpd) / 60;
         s_player.dodgeVyFx = (ddy * dashSpd) / 60;
         g_audio.playSfx(SfxId::dodge);
-        spawnParticles(toInt(s_player.xFx), toInt(s_player.yFx), 5, 1);
+        spawnBurst(toInt(s_player.xFx), toInt(s_player.yFx), 0x66ffd9, 5);
         int cometIdx = hasArtifact(s_player, "tiny_comet");
         if (cometIdx >= 0) {
             consumeUse(s_player, cometIdx, 1);
@@ -1207,6 +1304,7 @@ static void updatePlayerMotion(RoomData& r) {
 }
 
 void gameSceneEnter(bool tutorial, uint32_t seed) {
+    Gfx::invalidateTextCache();
     s_player = PlayerState{};
     for (auto& p : s_projs) p = Projectile{};
     for (auto& pt : s_parts) pt = Particle{};
@@ -1287,6 +1385,7 @@ void gameSceneUpdate() {
             s_mapExpanded = false;
         } else {
             s_paused = true;
+            g_save.flushIfDirty(); // pausing is a safe moment for the slow SD / EEPROM write
             // Held-weapon / ambient loops are only refreshed by the world update, which is skipped while paused
             g_audio.setLaserActive(false);
             g_audio.setFlamethrowerActive(false);
@@ -1373,13 +1472,20 @@ void gameSceneUpdate() {
             s_shakeMag = 0;
         }
     }
-    if (s_slashTimerMs > 0) s_slashTimerMs -= DT_MS;
+    if (s_slashTimerMs > 0) {
+        const int prevSlashMs = s_slashTimerMs;
+        s_slashTimerMs -= DT_MS;
+        if (s_slashWhip && prevSlashMs > 90 && s_slashTimerMs <= 90) {
+            const int whipLen = s_slashRange + 12; // Phaser spawnThornWhipAnim: burst once the 85ms extension reaches its tip
+            spawnBurst(toInt(s_player.xFx) + toInt(fxCos(s_slashAngle) * whipLen), toInt(s_player.yFx) + toInt(fxSin(s_slashAngle) * whipLen), 0x34d399, 3);
+        }
+    }
     if (s_frostShotDelayMs > 0) {
         s_frostShotDelayMs -= DT_MS;
         if (s_frostShotDelayMs <= 0) {
             s_frostShotDelayMs = 0;
             g_audio.playSfx(SfxId::magic_shoot);
-            spawnParticles(s_frostTipX, s_frostTipY, 3, 1);
+            spawnBurst(s_frostTipX, s_frostTipY, 0xe0f2fe, 3);
             if (Projectile* sp = wNewProj(toFx(s_frostTipX), toFx(s_frostTipY), s_frostAngle, s_frostSpeed, s_frostDmgQ4, 1600, wProjSpr("proj_orb"), 0xe0f2fe)) {
                 sp->freezes = true;
             }
@@ -1452,7 +1558,7 @@ void gameSceneUpdate() {
                 }
                 if (slammedAny) {
                     g_audio.playSfx(SfxId::heavy_slam);
-                    itemBurst(s_grappleDestX, s_grappleDestY, TINT_WHITE, 6);
+                    spawnBurst(s_grappleDestX, s_grappleDestY, 0xcbd5e1, 6);
                 }
             }
         }
@@ -1482,7 +1588,7 @@ void gameSceneUpdate() {
             int rad = e.isBoss ? 18 : 13;
             if (iDistSq(e.x - cn.x, e.y - cn.y) <= rad * rad) {
                 cn.hitMask |= (1u << i);
-                spawnParticles(e.x, e.y, 3, 1, 3);
+                spawnBurst(e.x, e.y, 0xffe066, 3);
                 damageEnemy(crm, e, 2 * 4); // 2.0 dmg
             }
         }
@@ -1509,8 +1615,8 @@ void gameSceneUpdate() {
                 m.blazeMs = 440;
                 g_audio.playSfx(SfxId::meteor_crash);
                 triggerShake(120, 4);
-                spawnParticles(m.mx, m.my, 16, 1, 3);
-                itemBurst(m.mx, m.my, TINT_ORANGE, 5);
+                spawnBurst(m.mx, m.my, 0xff6b35, 16);
+                spawnFireParticles(m.mx, m.my, 5);
                 for (int i = 0; i < rm.enemyCount; i++) {
                     if (rm.enemies[i].alive && iDistSq(rm.enemies[i].x - m.mx, rm.enemies[i].y - m.my) <= 44 * 44) {
                         damageEnemy(rm, rm.enemies[i], 6 * 4); // 6.0 dmg
@@ -1593,7 +1699,7 @@ void gameSceneUpdate() {
     checkDoorTransitions(r);
     if (s_player.gx != r.gx || s_player.gy != r.gy) return;
 
-    // World: lava/spike hazards, shard/heart pickup + magnet, plates/blocks/simon, fireflies (game_world.inc)
+    // World: lava/spike hazards, shard/heart pickup + magnet, plates/blocks/simon (game_world.inc)
     worldUpdate(DT_MS);
 
     // Status ticks run in updatePlayerStatusEffects()
@@ -1618,7 +1724,7 @@ void gameSceneUpdate() {
         if (pr.lifeMs <= 0) {
             if (pr.isBomb) detonateBombAt(r, toInt(pr.xFx), toInt(pr.yFx));
             else if (!pr.fromPlayer && (pr.sporeBurst || pr.slimeSplatter)) enemyProjExpire(pr);
-            else if (pr.bubbled) spawnParticles(toInt(pr.xFx), toInt(pr.yFx), 4, 1);
+            else if (pr.bubbled) spawnBurst(toInt(pr.xFx), toInt(pr.yFx), 0x6ef3ff, 4);
             pr.active = false;
             continue;
         }
@@ -1670,7 +1776,7 @@ void gameSceneUpdate() {
                 if (bestDistSq <= atkRange * atkRange && sk.attackCooldownMs <= 0) {
                     sk.attackCooldownMs = 650;
                     damageEnemy(r, ne, 8, atkAng); // 2.0 dmg + 14px knockback
-                    spawnParticles(ne.x, ne.y, 3, 1, 4);
+                    spawnBurst(ne.x, ne.y, 0xc084fc, 3);
                 }
             } else {
                 int16_t orbitAng = (int16_t)(sk.formationIndex * (BRAD_FULL / 4));
@@ -2104,9 +2210,11 @@ void gameSceneRender() {
         }
         Gfx::g_renderer.drawTopProj(rx0, ry0, pr.projSpriteIdx, pr.angle, !pr.isMusicNote && pr.projSpriteIdx != sparkProjIdx, pr.pal, pr.smallScale);
     }
+    int pi = 0;
     for (const auto& pt : s_parts) {
-        if (!pt.active) continue;
-        Gfx::g_renderer.drawTopProj(toInt(pt.xFx) - camX, toInt(pt.yFx) - camY, pt.spriteIdx, 0, false, pt.pal);
+        pi++;
+        if (!pt.active || !particleVisible(pt.lifeMs, pt.lifeMaxMs, pi)) continue;
+        Gfx::g_renderer.drawTopParticle(toInt(pt.xFx) - camX, toInt(pt.yFx) - camY, pt.star, pt.color, pt.shrink && pt.lifeMs < pt.lifeMaxMs / 2);
     }
 
     if (s_voidRiftMs > 0) {
@@ -2199,9 +2307,8 @@ void gameSceneRender() {
         });
     }
 
-    // Room Puzzle Sprites + ambient fireflies (game_world.inc)
+    // Room Puzzle Sprites (game_world.inc)
     worldRenderPuzzle(camX, camY);
-    worldRenderFireflies(camX, camY);
 
     // Weather streaks are drawn last so they are the first sprites dropped when the 128-entry OAM fills up
     {
@@ -2210,24 +2317,9 @@ void gameSceneRender() {
             if (!d.active) continue;
             Gfx::g_renderer.drawTopWeather(toInt(d.xFx) - camX, toInt(d.yFx) - camY, isAcid ? 1 : 0);
         }
-        for (const auto& sp : s_rainSplashes) {
-            if (!sp.active) continue;
-            if (sp.lifeMs > 340 && (s_frame & 1)) continue; // fade-out flicker (Phaser alpha (1-t)*0.48)
-            Gfx::g_renderer.drawTopRainSplash(sp.x - camX, sp.y - camY, 74 + (182 * sp.lifeMs) / 500, isAcid);
-        }
         for (const auto& ws : s_windStreaks) {
             if (!ws.active) continue;
             Gfx::g_renderer.drawTopWeather(toInt(ws.xFx) - camX, ws.y - camY, 2);
-        }
-    }
-
-    // Lava/acid tile glow (Phaser glow_soft, depth 15). Lantern/mushroom prop halos are skipped: a 50% OBJ blend over the wall tiles beside them reads as a dirty disc. Drawn after everything else and
-    // only while OAM entries remain, so gameplay sprites always win the 128-entry budget.
-    {
-        auto dim = [](uint32_t c, int pct) { return ((((c >> 16) & 255) * pct / 100) << 16) | ((((c >> 8) & 255) * pct / 100) << 8) | ((c & 255) * pct / 100); };
-        for (int i = 0; i < s_wHazardCount && Gfx::g_renderer.topOamUsed() < 120; i++) {
-            uint32_t base = (isAcidLavaFloor() && !s_isTutorial) ? 0x66ff33 : 0xff6b1a;
-            Gfx::g_renderer.drawTopGlowSoft(s_wHazards[i].x - camX, s_wHazards[i].y - camY, 486, dim(base, 12)); // Phaser alpha 0.16..0.32 pulse (mean 0.24)
         }
     }
 
@@ -2238,5 +2330,17 @@ void gameSceneRender() {
     GameHud::drawTopText(hudView);
 
     // Puzzle plate numbers, tutorial / test-room labels (game_world.inc)
-    worldRenderText(camX, camY);
+    {
+        // Labels are static per room/camera, so compose them once and replay the tiles afterwards
+        const RoomData& tr = curRoom();
+        uint32_t key = 2166136261u;
+        auto mix = [&](uint32_t v) { key = (key ^ v) * 16777619u; };
+        mix(s_floor.seed); mix((uint32_t)s_floor.levelIndex); mix((uint32_t)(tr.gx + 8 * tr.gy));
+        mix((uint32_t)(camX + 4096)); mix((uint32_t)(camY + 4096));
+        mix((s_isTutorial ? 1u : 0u) | (tr.isTestRoom ? 2u : 0u) | (s_tutorialReturnToMenu ? 4u : 0u));
+        if (!Gfx::beginTextCache(key | 1u)) {
+            worldRenderText(camX, camY);
+            Gfx::endTextCache();
+        }
+    }
 }

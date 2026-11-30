@@ -128,7 +128,7 @@ static void spawnEnemyProj(int shooterIdx, int x, int y, int16_t ang, int speed,
 }
 
 static void spawnEnemySporeBurst(int x, int y, int damage, uint32_t color) {
-    spawnParticles(x, y, 5, 1);
+    spawnBurst(x, y, color, 5);
     int16_t base = eRandAngle();
     for (int k = 0; k < 3; k++) {
         EProj o; o.tex = "proj_spore"; o.scalePct = 78; o.life = 650; o.spin = 250;
@@ -140,7 +140,7 @@ static void enemyAddPlayerStatus(Data::StatusEffectId id, int ms) {
     Game::addStatus(s_player, id, ms);
 }
 
-static bool enemyBoxFree(const RoomData& r, fx32 cx, fx32 cy) {
+ITCM_CODE static bool enemyBoxFree(const RoomData& r, fx32 cx, fx32 cy) {
     int x = toInt(cx), y = toInt(cy);
     return !isTileSolid(r, (x - EN_BODY) / TILE_SIZE, (y - EN_BODY) / TILE_SIZE) &&
            !isTileSolid(r, (x + EN_BODY) / TILE_SIZE, (y - EN_BODY) / TILE_SIZE) &&
@@ -148,11 +148,11 @@ static bool enemyBoxFree(const RoomData& r, fx32 cx, fx32 cy) {
            !isTileSolid(r, (x + EN_BODY) / TILE_SIZE, (y + EN_BODY) / TILE_SIZE);
 }
 
-static void enemyIntegrate(RoomData& r, EnemySpawn& e, int dt) {
+ITCM_CODE static void enemyIntegrate(RoomData& r, EnemySpawn& e, int dt) {
     e.blockedMove = false;
     if (e.velXQ == 0 && e.velYQ == 0) return;
-    fx32 nx = e.xFx + (fx32)(((int64_t)e.velXQ * dt) / 1000);
-    fx32 ny = e.yFx + (fx32)(((int64_t)e.velYQ * dt) / 1000);
+    fx32 nx = e.xFx + (fx32)((e.velXQ * dt) / 1000); // |velQ| stays far below 2^27, so the product fits 32 bits
+    fx32 ny = e.yFx + (fx32)((e.velYQ * dt) / 1000);
     bool stuck = !enemyBoxFree(r, e.xFx, e.yFx);
     if (r.isTestRoom && nx < toFx(21 * TILE_SIZE + 8)) nx = toFx(21 * TILE_SIZE + 8);
     if (nx != e.xFx) {
@@ -174,7 +174,8 @@ static void enemySetVel(EnemySpawn& e, int16_t ang, int32_t spdQ) {
     e.velXQ = fxMul(fxCos(ang), spdQ);
     e.velYQ = fxMul(fxSin(ang), spdQ);
 }
-static int32_t pmul(int32_t v, int pm) { return (int32_t)(((int64_t)v * pm) / 1000); }
+// v * pm / 1000 (truncating) without a 64-bit division: split v = 1000 q + r, exact for every sign/range that fits 32 bits
+static int32_t pmul(int32_t v, int pm) { return (v / 1000) * pm + ((v % 1000) * pm) / 1000; }
 
 static void enemyInitRuntime(EnemySpawn& e, int idx) {
     s_eRng ^= (uint32_t)(s_frame * 2654435761u) | 1u;
@@ -202,13 +203,13 @@ static void enemyPopBubble(EnemySpawn& e) {
     e.bubbleDriftVxFx = 0;
     e.bubbleDriftVyFx = 0;
     g_audio.playSfx(SfxId::bubble_pop);
-    spawnParticles(e.x, e.y, 6, 1);
+    spawnBurst(e.x, e.y, 0x6ef3ff, 6);
 }
 
 static void enemyShatterIce(EnemySpawn& e) {
     e.frozenMs = 0;
     e.iceHits = 0;
-    spawnParticles(e.x, e.y, 8, 1);
+    spawnBurst(e.x, e.y, 0xbae6fd, 8);
 }
 
 static void enemyAddLoot(RoomData& r, LootKind kind, int x, int y, const char* itemId, int amount) {
@@ -229,7 +230,7 @@ static void killEnemy(RoomData& r, EnemySpawn& e) {
     e.alive = false;
     e.hp = 0;
     s_player.kills++;
-    spawnParticles(ex, ey, 10, 1);
+    spawnBurst(ex, ey, 0xffe066, 10);
 
     if (e.isBoss) {
         bossOnDeath(r, e);
@@ -267,12 +268,12 @@ static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng,
         if (e.frozenMs > 0) {
             e.iceHits++;
             if (e.iceHits >= 2) enemyShatterIce(e);
-            else spawnParticles(e.x, e.y, 5, 1);
+            else spawnBurst(e.x, e.y, 0xbae6fd, 5);
         }
     }
     e.hitFlashMs = 120;
     g_audio.playSfx(SfxId::hit);
-    spawnParticles(e.x, e.y, 4, 1);
+    spawnBurst(e.x, e.y, 0xf49ac1, 4);
     e.hp -= (int16_t)dmgQ4;
     if (knockAng >= 0 && !e.isBoss) {
         int minX = r.isTestRoom ? (21 * TILE_SIZE + 8) : 22;
@@ -308,7 +309,7 @@ static void enemyProjBlockedByWall(RoomData& r, const Projectile& pr, int tx, in
     }
 }
 
-static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
+ITCM_CODE static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
     int dt = s_eDt;
     if (pr.bubbled) return;
 
@@ -324,8 +325,8 @@ static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
         int32_t spd = iSqrt32((pr.vxFx >> 4) * (pr.vxFx >> 4) + (pr.vyFx >> 4) * (pr.vyFx >> 4)) << 4;
         if (spd > 0 && spd < (FX_ONE * 175) / 60) {
             int32_t add = (FX_ONE * pr.accel * dt) / 60000;
-            pr.vxFx = (int32_t)(((int64_t)pr.vxFx * (spd + add)) / spd);
-            pr.vyFx = (int32_t)(((int64_t)pr.vyFx * (spd + add)) / spd);
+            pr.vxFx = div32(pr.vxFx * (spd + add), spd);
+            pr.vyFx = div32(pr.vyFx * (spd + add), spd);
         }
     }
     if (pr.curveQ != 0) {
@@ -341,9 +342,9 @@ static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
         int16_t ph = (int16_t)(pr.wobblePhase16 >> 4);
         int32_t spd = iSqrt32((pr.vxFx >> 4) * (pr.vxFx >> 4) + (pr.vyFx >> 4) * (pr.vyFx >> 4)) << 4;
         if (spd == 0) spd = 1;
-        fx32 perpX = (fx32)(((int64_t)-pr.vyFx * FX_ONE) / spd);
-        fx32 perpY = (fx32)(((int64_t)pr.vxFx * FX_ONE) / spd);
-        fx32 off = (fx32)(((int64_t)fxCos(ph) * pr.wobbleAmpQ * dt) / (10 * 1667 / 100));
+        fx32 perpX = div32(-pr.vyFx * FX_ONE, spd);
+        fx32 perpY = div32(pr.vxFx * FX_ONE, spd);
+        fx32 off = (fx32)((fxCos(ph) * pr.wobbleAmpQ * dt) / (10 * 1667 / 100));
         pr.xFx += fxMul(perpX, off);
         pr.yFx += fxMul(perpY, off);
     }
@@ -377,7 +378,7 @@ static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
             spawnEnemySporeBurst(hx, hy, pr.damage, pr.tint24);
         } else {
             if (pr.slimeSplatter) spawnSlimeSplatter(hx, hy, true);
-            spawnParticles(hx, hy, 3, 1);
+            spawnBurst(hx, hy, pr.tint24 ? pr.tint24 : 0xffffff, 3);
         }
         return;
     }
@@ -392,7 +393,7 @@ static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
         pr.damage = (int16_t)(pr.damage * 4);
         pr.tint24 = 0x6ef3ff;
         pr.angle = fxAtan2(pr.vyFx, pr.vxFx);
-        spawnParticles(px, py, 4, 1);
+        spawnBurst(px, py, 0x6ef3ff, 4);
         g_audio.playSfx(SfxId::swing);
         return;
     }
@@ -539,15 +540,10 @@ static void enemyStep(RoomData& r, int idx, int dt) {
 
     if (e.burnMs > 0) {
         e.burnMs -= dt;
-        e.burnFxMs += dt;
-        if (e.burnFxMs >= 85) {
-            e.burnFxMs = 0;
-            spawnParticles(e.x, e.y, 2, 1, 3);
-        }
         e.burnTickMs += dt;
         if (e.burnTickMs >= 1000) {
             e.burnTickMs = 0;
-            spawnParticles(e.x, e.y, 3, 1, 3);
+            spawnBurst(e.x, e.y, 0xff6b35, 3);
             damageEnemy(r, e, 4);
             if (!e.alive) return;
         }
@@ -599,7 +595,7 @@ static void enemyStep(RoomData& r, int idx, int dt) {
             e.slowFxMs += dt;
             if (e.slowFxMs >= 140) {
                 e.slowFxMs = 0;
-                spawnParticles(e.x, e.y, 1, projSpr("proj_glob"), 0);
+                spawnSlimeDropParticle(e.x, e.y);
             }
         }
     }
@@ -613,7 +609,7 @@ static void enemyStep(RoomData& r, int idx, int dt) {
     if (iDistSq(dx, dy) < 12 * 12 && s_player.statuses[(int)Data::StatusEffectId::giant].remainingMs <= 0) {
         if (di == EI("mycelium_mite") && s_player.invulnMs <= 0 && s_player.dodgeMs <= 0) {
             enemyAddPlayerStatus(Data::StatusEffectId::poisoned, 2500);
-            spawnParticles(plx, ply, 4, 1);
+            spawnBurst(plx, ply, 0x9ef01a, 4);
         }
         damagePlayer(dmg);
     }
@@ -669,9 +665,9 @@ static void enemyStep(RoomData& r, int idx, int dt) {
                     EProj o; o.tex = "proj_shard"; o.rot = true; o.life = 1300;
                     spawnEnemyProj(idx, e.x, e.y, (int16_t)(dashA + s * BRAD_QUARTER), 120, dmg, 0xfbbf24, false, o);
                 }
-                spawnParticles(e.x, e.y, 6, 1);
+                spawnBurst(e.x, e.y, 0xfbbf24, 6);
             } else if (di == EI("moss_hulk")) {
-                spawnParticles(e.x, e.y, 8, 1);
+                spawnBurst(e.x, e.y, 0x66ffd9, 8);
                 for (int k = 0; k < 6; k++) {
                     EProj o; o.tex = "proj_spore"; o.life = 900; o.spin = 200;
                     spawnEnemyProj(idx, e.x, e.y, (int16_t)((BRAD_FULL * k) / 6), 95, dmg, 0x66ffd9, false, o);
@@ -739,13 +735,13 @@ static void enemyStep(RoomData& r, int idx, int dt) {
             enemySetVel(e, angle, pmul(spd, 1100));
             if (e.aiCdMs <= 0 && dist > 38) {
                 e.aiCdMs = (int16_t)def->attackCooldownMs;
-                spawnParticles(e.x, e.y, 5, 1);
+                spawnBurst(e.x, e.y, 0xc084fc, 5);
                 int16_t flankA = (int16_t)(angle + ((eRand() & 1) ? RB(0.9) : -RB(0.9)));
                 int bx = clampInt(e.x + toInt(fxCos(flankA) * 32), 22, std::max(22, r.widthTiles * TILE_SIZE - 22));
                 int by = clampInt(e.y + toInt(fxSin(flankA) * 32), 22, std::max(22, r.heightTiles * TILE_SIZE - 22));
                 e.xFx = toFx(bx); e.yFx = toFx(by);
                 e.x = (int16_t)bx; e.y = (int16_t)by;
-                spawnParticles(bx, by, 5, 1);
+                spawnBurst(bx, by, 0xffd275, 5);
             }
         }
     } else if (di == EI("night_weaver")) {
@@ -808,7 +804,7 @@ static void enemyStep(RoomData& r, int idx, int dt) {
         e.attackPhase++;
         if (di == EI("shard_golem")) {
             int16_t baseA = (int16_t)((e.attackPhase % 2) * (BRAD_FULL / 8));
-            spawnParticles(e.x, e.y, 5, 1);
+            spawnBurst(e.x, e.y, 0x7dd3fc, 5);
             for (int k = 0; k < 4; k++) {
                 EProj o; o.tex = "proj_shard"; o.scalePct = 120; o.rot = true; o.life = 1900;
                 spawnEnemyProj(idx, e.x, e.y, (int16_t)(baseA + (BRAD_FULL * k) / 4), 95, dmg, 0x7dd3fc, false, o);
@@ -836,7 +832,7 @@ static void enemyStep(RoomData& r, int idx, int dt) {
     }
 }
 
-static void enemySeparation(RoomData& r) {
+ITCM_CODE static void enemySeparation(RoomData& r) {
     for (int i = 0; i < r.enemyCount; i++) {
         EnemySpawn& a = r.enemies[i];
         if (!a.alive || a.bubbledMs > 0) continue;
@@ -850,14 +846,14 @@ static void enemySeparation(RoomData& r) {
             int dSq = dx * dx + dy * dy;
             if (dSq >= minDist * minDist) continue;
             int d = iSqrt32(dSq);
-            int strength = ((minDist - d) * 58 * FX_ONE) / minDist;
+            int strength = div32((minDist - d) * 58 * FX_ONE, minDist);
             if (d < 1) {
                 int16_t fb = (int16_t)(i * 12516);
                 sepX += fxMul(fxCos(fb), strength);
                 sepY += fxMul(fxSin(fb), strength);
             } else {
-                sepX += (int)(((int64_t)dx * strength) / d);
-                sepY += (int)(((int64_t)dy * strength) / d);
+                sepX += div32(dx * strength, d);
+                sepY += div32(dy * strength, d);
             }
         }
         a.velXQ += sepX;

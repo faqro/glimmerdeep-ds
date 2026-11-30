@@ -29,4 +29,4 @@ CXXFLAGS	+= -O2 -std=c++20 -Wall -Wextra -Wno-unused-parameter -fno-exceptions -
 include $(BLOCKSDS)/sys/default_makefiles/rom_arm9/Makefile
 
 # A real game code (instead of '####') makes emulators treat the ROM as a cartridge with backup memory, so cartridge saves work without an SD card
-NDSTOOL_ARGS += -g AGLD 01 GLIMMERDEEP 0
+NDSTOOL_ARGS += -g AGLD 01 GLIMMERDEEP 0 -uc 0
