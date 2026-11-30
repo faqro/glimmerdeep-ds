@@ -209,6 +209,7 @@ static int s_doorCooldownMs = 0;
 static bool s_dailyRun = true;
 static bool s_tutorialReturnToMenu = false;
 static uint32_t s_shopClosedFrame = 0;
+static bool s_attackLatch = false; // B was used on a menu/overlay: ignore it for attacks until released
 static int s_prevShards = 0;
 static uint32_t s_totalShards = 0;
 static uint32_t s_runStartFrame = 0;
@@ -277,6 +278,20 @@ static void spawnSlimeSplatter(int x, int y, bool fromEnemy) {
 }
 
 static void showFloorToast();
+
+// Healing is always in half-hearts (Heartdew = 4 = two full hearts) on every difficulty; overshooting the maximum also refills a missing quarter.
+static void healHp(int halfHearts) {
+    const int target = s_player.hp + halfHearts;
+    if (target > s_player.maxHp) {
+        s_player.hp = s_player.maxHp;
+        s_player.hpQuarter = 0;
+    } else {
+        s_player.hp = (int16_t)target;
+    }
+}
+static bool playerAtFullHp() { return s_player.hp >= s_player.maxHp && s_player.hpQuarter == 0; }
+static void setFullHp() { s_player.hp = s_player.maxHp; s_player.hpQuarter = 0; }
+
 static void showToast(const char* msg, Gfx::TextColor col = Gfx::COL_MINT) {
     std::snprintf(s_toast, sizeof(s_toast), "%.95s", msg);
     s_toastCol = col;
@@ -834,7 +849,7 @@ static void damageSkeleton(SummonedSkeleton& sk, int dmg) {
 static void onPlayerZeroHp() {
     if (s_isTutorial) {
         const RoomData& tr = curRoom();
-        s_player.hp = s_player.maxHp;
+        setFullHp();
         s_player.stamina = s_player.maxStamina;
         clearNegativeStatuses(s_player);
         s_player.invulnMs = 1800;
@@ -855,6 +870,7 @@ static void onPlayerZeroHp() {
             std::snprintf(msg, sizeof(msg), "%s saved you!", sl.name ? sl.name : "Totem");
             consumeUse(s_player, i, 1);
             s_player.hp = 6;
+            s_player.hpQuarter = 0;
             s_player.invulnMs = 1500;
             g_audio.playSfx(SfxId::heal);
             showToast(msg, Gfx::COL_YELLOW);
@@ -878,7 +894,7 @@ static void damagePlayer(int dmg) {
     int coreIdx = hasArtifact(s_player, "everheart_core");
     if (coreIdx >= 0) {
         consumeUse(s_player, coreIdx, 1);
-        s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + 2);
+        healHp(2);
         s_player.invulnMs = 800;
         g_audio.playSfx(SfxId::heal);
         spawnBurst(toInt(s_player.xFx), toInt(s_player.yFx), 0xff47b6, 10);
@@ -897,12 +913,17 @@ static void damagePlayer(int dmg) {
     }
 
     if (s_player.statuses[(int)Data::StatusEffectId::fragile].remainingMs > 0) dmg += 1;
+    // Damage is tracked in quarter hearts: Normal takes `dmg` half-hearts (2 quarters each), Easy takes half of that (1 quarter each).
+    int dmgQ = g_scenes.difficulty() == Difficulty::easy ? dmg : dmg * 2;
     if (s_player.shield > 0) {
-        int absorbed = std::min((int)s_player.shield, dmg);
+        // A shield pip blocks up to a half-heart (2 quarters) of a hit, so even a quarter-heart hit uses a whole pip
+        int absorbed = std::min((int)s_player.shield, (dmgQ + 1) / 2);
         s_player.shield -= (int16_t)absorbed;
-        dmg -= absorbed;
+        dmgQ = std::max(0, dmgQ - absorbed * 2);
     }
-    s_player.hp = (int16_t)std::max(0, s_player.hp - dmg);
+    int totalQ = std::max(0, s_player.hp * 2 - s_player.hpQuarter - dmgQ);
+    s_player.hp = (int16_t)((totalQ + 1) / 2);
+    s_player.hpQuarter = (uint8_t)(totalQ & 1);
     s_player.invulnMs = 750;
     s_playerHitFlashMs = 120;
     g_audio.playSfx(SfxId::player_hurt);
@@ -1310,6 +1331,7 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
     for (auto& pt : s_parts) pt = Particle{};
     s_isTutorial = tutorial;
     s_paused = false;
+    s_attackLatch = false;
     s_shopOpen = false;
     s_mapExpanded = false;
     s_player.hp = 16;
@@ -1374,7 +1396,8 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
 void gameSceneUpdate() {
     s_frame++;
     const int DT_MS = frameDtMs();
-    s_player.runElapsedMs = (s_frame - s_runStartFrame) * 50u / 3u; // wall-clock run time (keeps counting while paused)
+    if (s_paused) s_runStartFrame++; // the run timer does not advance while the pause menu is open
+    s_player.runElapsedMs = (s_frame - s_runStartFrame) * 50u / 3u;
 
     // Pause toggle (START / ESC): with an overlay (pause/shop/map) open it closes everything, otherwise it pauses
     if (g_input.pauseDown()) {
@@ -1398,18 +1421,35 @@ void gameSceneUpdate() {
     }
 
     if (s_paused) {
+        if (g_input.attackDown()) { // B closes the pause menu like it closes the shop / map
+            s_paused = false;
+            s_attackLatch = true;
+            s_pauseCursor = 0;
+            redrawSubScreen();
+            return;
+        }
+        if (g_input.held & KEY_B) s_attackLatch = true;
         handlePauseInput();
         return;
     }
 
     // Shop / full map are overlays: the world keeps running but the player's own input is ignored
     const bool overlay = s_shopOpen || s_mapExpanded || s_frame <= s_shopClosedFrame + 1;
+    if (overlay && (g_input.held & KEY_B)) s_attackLatch = true;
     if (s_shopOpen) handleShopInput();
     else if (s_mapExpanded) handleMapInput();
     if (overlay) {
         g_input.down = 0;
         g_input.held = 0;
         g_input.touchDown = false;
+    } else if (s_attackLatch) {
+        // The B press that closed an overlay must not also fire the held item: ignore B until it is released
+        if (g_input.held & KEY_B) {
+            g_input.down &= ~KEY_B;
+            g_input.held &= ~KEY_B;
+        } else {
+            s_attackLatch = false;
+        }
     }
 
     // X button: cycle to next inventory slot (minimap stays visible on bottom half)

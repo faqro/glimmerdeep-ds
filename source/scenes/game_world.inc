@@ -512,7 +512,7 @@ static bool worldInteract() {
         if (hasShrine && !r.healingUsed && iDistSq(px - sx, py - sy) < 32 * 32) {
             r.healingUsed = true;
             int heal = modIs(Data::LevelModifierId::lunar_bloom) ? 6 : 4;
-            s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + heal);
+            healHp(heal);
             g_audio.playSfx(SfxId::heal);
             worldHealParticles(sx, sy, 0xff5d8f, 10);
             char msg[40];
@@ -543,13 +543,13 @@ static bool worldInteract() {
         if (hp.used) continue;
         int hx = hp.tx * TILE_SIZE + 16, hy = hp.ty * TILE_SIZE + 16;
         if (iDistSq(px - hx, py - hy) < 32 * 32) {
-            if (s_player.hp >= s_player.maxHp) {
+            if (playerAtFullHp()) {
                 worldToast("Already at full HP!", 1);
                 return true;
             }
             hp.used = true;
             buildRoomTilemap();
-            s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + 4);
+            healHp(4);
             g_audio.playSfx(SfxId::heal);
             worldHealParticles(hx, hy, 0x66ffd9, 10);
             worldHealParticles(hx, hy, 0x94a3b8, 8);
@@ -740,8 +740,8 @@ static void updateTestRoomWorld(RoomData& r, int dt, int px, int py) {
         }
     }
     if (s_testHealPadCooldownMs > 0) s_testHealPadCooldownMs -= dt;
-    if (iDistSq(px - TEST_HEAL_PAD_X, py - TEST_HEAL_PAD_Y) <= 14 * 14 && s_player.hp < s_player.maxHp) {
-        s_player.hp = s_player.maxHp;
+    if (iDistSq(px - TEST_HEAL_PAD_X, py - TEST_HEAL_PAD_Y) <= 14 * 14 && !playerAtFullHp()) {
+        setFullHp();
         if (s_testHealPadCooldownMs <= 0) {
             s_testHealPadCooldownMs = 800;
             g_audio.playSfx(SfxId::heal);
@@ -843,7 +843,7 @@ static void worldUpdate(int dt) {
                 s_player.shards = (int16_t)(s_player.shards + (l.amount > 0 ? l.amount : 1));
                 g_audio.playSfx(SfxId::pickup);
             } else {
-                s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + 2);
+                healHp(2);
                 g_audio.playSfx(SfxId::heal);
             }
         }

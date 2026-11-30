@@ -19,6 +19,9 @@ struct RunResult {
     int shards = 0;
 };
 
+// Easy: every hit on the player deals half damage (down to quarter hearts); healing is unchanged.
+enum class Difficulty : uint8_t { normal = 0, easy };
+
 class SceneManager {
 public:
     void start(SceneId id);
@@ -36,8 +39,12 @@ public:
     bool tutorialReturnToMenu() const { return tutorialReturnToMenu_; }
     // True when the current run started with any cheat enabled (never recorded on the leaderboard / best time)
     bool runUsedCheats() const { return runUsedCheats_; }
+    // Chosen on the PLAY prompt; stays in effect for the tutorial and the run that follows it
+    Difficulty difficulty() const { return difficulty_; }
+    void setDifficulty(Difficulty d) { difficulty_ = d; }
 
 private:
+    Difficulty difficulty_ = Difficulty::normal;
     SceneId current_ = SceneId::menu;
     RunResult lastResult_{};
     bool tutorialReturnToMenu_ = false;

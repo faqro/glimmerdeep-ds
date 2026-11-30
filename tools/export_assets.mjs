@@ -398,6 +398,45 @@ async function exportSprites() {
   const gen = new PixelArtGenerator(mockScene);
   gen.generateAll();
 
+  // DS-only quarter-heart HUD sprites for Easy difficulty (Phaser has only full/half/empty): top-left quadrant, and left half + top-right quadrant.
+  {
+    const quarterRows = {
+      ui_heart_q1: [
+        '.oo...oo.',
+        'oHHo.oEEo',
+        'oHHHoEEEo',
+        'oEEEEEEEo',
+        '.oEEEEEo.',
+        '..oEEEo..',
+        '...oEo...',
+        '....o....',
+      ],
+      ui_heart_q3: [
+        '.oo...oo.',
+        'oHHo.oHHo',
+        'oHHHoHHHo',
+        'oHHHHHHHo',
+        '.oHHHEEo.',
+        '..oHHEo..',
+        '...oHo...',
+        '....o....',
+      ],
+    };
+    const pal = { o: '#100d24', H: '#ff5d8f', E: '#2b2447' };
+    for (const [key, rows] of Object.entries(quarterRows)) {
+      const c = new MockCanvas(9, 8);
+      rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+          if (row[x] === '.') continue;
+          c.ctx.fillStyle = pal[row[x]];
+          c.ctx.fillRect(x, y, 1, 1);
+        }
+      });
+      c.ctx.fillStyle = '#ffc2d4';
+      c.ctx.fillRect(2, 2, 1, 1);
+      textures.set(key, c);
+    }
+  }
   console.log(`Generated ${textures.size} procedural textures from PixelArtGenerator.`);
   if (process.env.GD_LIST) {
     for (const [k, c] of textures) console.log(`  ${k} ${c.width}x${c.height}`);
@@ -556,7 +595,7 @@ async function exportSprites() {
   }
 
   // UI HUD elements (16x16)
-  const uiKeys = ['ui_heart_full', 'ui_heart_half', 'ui_heart_empty', 'ui_shield', 'ui_stam_full', 'ui_stam_empty'];
+  const uiKeys = ['ui_heart_full', 'ui_heart_half', 'ui_heart_empty', 'ui_shield', 'ui_stam_full', 'ui_stam_empty', 'ui_heart_q1', 'ui_heart_q3'];
   const hudBase = bigBase + bigKeys.length * 4;
   for (const k of uiKeys) {
     all16Entries.push({ key: k, id: k });

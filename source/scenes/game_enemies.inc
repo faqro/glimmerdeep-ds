@@ -947,7 +947,10 @@ static void updateTestRoomEnemies(RoomData& r) {
     }
     r.enemyCount = 0;
     s_eRng ^= (uint32_t)(s_frame * 2654435761u) | 1u;
-    int di = (int)(eRand() % (uint32_t)Data::ENEMIES.size());
+    // The tutorial training dummy does nothing, so it is never part of a test-room wave
+    const int dummyIdx = EI("tutorial_dummy");
+    int di = (int)(eRand() % (uint32_t)(Data::ENEMIES.size() - 1));
+    if (di >= dummyIdx) di++;
     const auto& def = Data::ENEMIES[di];
     int count = s_testWaveCount > MAX_ROOM_ENEMIES ? MAX_ROOM_ENEMIES : s_testWaveCount;
     for (int i = 0; i < count; i++) {

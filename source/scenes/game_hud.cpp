@@ -319,8 +319,10 @@ void drawTopSprites(const View& v) {
         if (rowCount > cols) rowCount = cols;
         int cx = 236 - ((rowCount - 1) * spacing) / 2 + col * spacing;
         int cy = 12 + row * 10;
-        int hpForHeart = p.hp - i * 2;
-        int idx = hpForHeart >= 2 ? 0 : (hpForHeart == 1 ? 1 : 2);
+        // Quarter hearts: hp is in half-hearts, hpQuarter removes a quarter from the last one
+        int quarters = p.hp * 2 - p.hpQuarter - i * 4;
+        static constexpr int kIconForQuarters[5] = { 2, 6, 1, 7, 0 }; // empty, 1/4, 1/2, 3/4, full
+        int idx = kIconForQuarters[quarters < 0 ? 0 : (quarters > 4 ? 4 : quarters)];
         Gfx::g_renderer.drawTopHudIcon(cx - 8, cy - 8, idx);
     }
     int shieldCount = p.shield < 6 ? p.shield : 6;

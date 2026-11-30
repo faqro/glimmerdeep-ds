@@ -12,7 +12,7 @@ inline constexpr int ENV_BASE = 175;
 inline constexpr int TALL_BASE = 201; // 16x32 env objects (2 cells each)
 inline constexpr int BIG_BASE = 207;   // 32x32 env objects (4 cells each, TL TR BL BR)
 inline constexpr int HUD_BASE = 223;
-inline constexpr int ATLAS_CELLS = 229;
+inline constexpr int ATLAS_CELLS = 231;
 inline constexpr int ENEMY_COUNT = 37;
 inline constexpr int BOSS_COUNT = 7;
 inline constexpr int ITEM_ICON_COUNT = 72;
@@ -216,6 +216,8 @@ inline int findHudSprite(std::string_view key) {
     if (key == "ui_shield") return 3;
     if (key == "ui_stam_full") return 4;
     if (key == "ui_stam_empty") return 5;
+    if (key == "ui_heart_q1") return 6;
+    if (key == "ui_heart_q3") return 7;
     return 0;
 }
 

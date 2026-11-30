@@ -326,6 +326,7 @@ struct PlayerState {
     int32_t yFx = 0;
     int16_t aimAngle = 0; // 0..32767 brads
     int16_t hp = 16;      // half-hearts (16 = 8 full hearts)
+    uint8_t hpQuarter = 0; // 1 = the last half-heart of `hp` is only half full (a quarter heart); only Easy damage can cause it
     int16_t maxHp = 16;
     int16_t shield = 0;
     int16_t stamina = 300; // 100 per pip, max 300..600

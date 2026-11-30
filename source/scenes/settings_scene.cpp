@@ -55,6 +55,7 @@ void chgSpeedrun(int) { g_audio.playSfx(SfxId::swing); cfg().speedrunCounter = !
 void valReplay(char* o, int n) { std::snprintf(o, n, "START >"); }
 void chgReplay(int) {
     g_audio.playSfx(SfxId::pickup);
+    g_scenes.setDifficulty(Difficulty::normal);
     g_scenes.startNewRun(true, getDailySeed(0), true);
 }
 void valAutoAim(char* o, int n) { onOff(o, n, cfg().autoFaceMove); }

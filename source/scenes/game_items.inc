@@ -61,7 +61,7 @@ static void sfxBreak() { g_audio.playSfx(SfxId::break_item); }
 static void sfxShoot() { g_audio.playSfx(SfxId::shoot); }
 
 static void healPlayer(int amount) {
-    s_player.hp = (int16_t)std::min((int)s_player.maxHp, s_player.hp + amount);
+    healHp(amount);
 }
 
 static int wrapBrad(int a) {
@@ -309,7 +309,7 @@ static void useConsumable(int slotIdx) {
         itemBurst(px, py, 0x6ef3ff, 10);
         showToast("Starward: Deflecting bolts (15s)!", Gfx::COL_SKY);
     } else if (cid == "starlight_flask") {
-        s_player.hp = s_player.maxHp;
+        setFullHp();
         addStatus(s_player, StatusId::starward, 15000);
         sfxHeal();
         itemBurst(px, py, 0xffe066, 14);

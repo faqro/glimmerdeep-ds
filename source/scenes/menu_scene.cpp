@@ -95,11 +95,15 @@ namespace {
 
 constexpr int MENU_BTN_COUNT = 4;
 const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "JOURNAL", "LEADERBOARD", "SETTINGS" };
-constexpr const char* GAME_VERSION = "v1.8.0";
+constexpr const char* GAME_VERSION = "v1.8.1";
 
 constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 5, BTN_STEP = 4;
 
 int s_menuFocus = 0;
+bool s_difficultyPrompt = false;
+int s_diffFocus = 1; // 0 = EASY, 1 = NORMAL, 2 = BACK
+constexpr int DIFF_BTN_TX = 6, DIFF_BTN_W = 20, DIFF_BTN_TY0 = 8, DIFF_BTN_STEP = 4;
+const char* const DIFF_LABELS[3] = { "EASY", "NORMAL", "BACK" };
 
 // Phaser menu runs in 360x270, the DS top screen is 256x192 (x0.711)
 constexpr int FIREFLY_COUNT = 20;
@@ -122,6 +126,15 @@ void redrawMenuSub() {
     Gfx::clearText(true);
     Gfx::g_renderer.clearSubUi();
     Gfx::drawTextCentered(true, 2, "GLIMMERDEEP", Gfx::COL_WHITE);
+    if (s_difficultyPrompt) {
+        Gfx::drawTextCentered(true, 5, "SELECT DIFFICULTY", Gfx::COL_YELLOW);
+        for (int i = 0; i < 3; i++) {
+            SceneUi::drawButton(DIFF_BTN_TX, DIFF_BTN_TY0 + i * DIFF_BTN_STEP, DIFF_BTN_W, DIFF_LABELS[i], i == s_diffFocus);
+        }
+        Gfx::drawTextCentered(true, 21, "EASY: half damage taken", Gfx::COL_GRAY);
+        SceneUi::drawTextRight(true, 31, 23, GAME_VERSION, Gfx::COL_GRAY);
+        return;
+    }
     for (int i = 0; i < MENU_BTN_COUNT; i++) {
         SceneUi::drawButton(BTN_TX, BTN_TY0 + i * BTN_STEP, BTN_W, MENU_LABELS[i], i == s_menuFocus);
     }
@@ -135,20 +148,38 @@ void redrawMenuSub() {
 void activateMenu(int idx) {
     g_audio.playSfx(SfxId::pickup);
     switch (idx) {
-        case 0: {
-            auto cm = g_save.settings().cheatMode;
-            bool tester = (cm == CheatMode::tester || cm == CheatMode::immortal_tester);
-            if (!tester && !g_save.settings().tutorialCompleted) {
-                g_scenes.startNewRun(true, getDailySeed(0), false);
-            } else {
-                g_scenes.startNewRun(false, getDailySeed(0));
-            }
+        case 0:
+            s_difficultyPrompt = true;
+            s_diffFocus = 1;
+            redrawMenuSub();
             break;
-        }
         case 1: g_scenes.start(SceneId::journal); break;
         case 2: g_scenes.start(SceneId::leaderboard); break;
         case 3: g_scenes.start(SceneId::settings); break;
     }
+}
+
+void startRunWithDifficulty(Difficulty d) {
+    g_audio.playSfx(SfxId::pickup);
+    s_difficultyPrompt = false;
+    g_scenes.setDifficulty(d);
+    auto cm = g_save.settings().cheatMode;
+    bool tester = (cm == CheatMode::tester || cm == CheatMode::immortal_tester);
+    if (!tester && !g_save.settings().tutorialCompleted) {
+        g_scenes.startNewRun(true, getDailySeed(0), false);
+    } else {
+        g_scenes.startNewRun(false, getDailySeed(0));
+    }
+}
+
+void activateDifficulty(int idx) {
+    if (idx == 2) {
+        g_audio.playSfx(SfxId::swing);
+        s_difficultyPrompt = false;
+        redrawMenuSub();
+        return;
+    }
+    startRunWithDifficulty(idx == 0 ? Difficulty::easy : Difficulty::normal);
 }
 
 void initFireflies() {
@@ -173,6 +204,7 @@ void menuSceneEnter() {
     dimSplashPalette();
     BG_PALETTE_SUB[0] = RGB15(1, 1, 4);
     s_menuFocus = 0;
+    s_difficultyPrompt = false;
     s_sparkIdx = Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE;
     std::srand((unsigned)std::time(nullptr));
     initFireflies();
@@ -181,6 +213,31 @@ void menuSceneEnter() {
 }
 
 void menuSceneUpdate() {
+    if (s_difficultyPrompt) {
+        if (g_input.down & KEY_UP) {
+            s_diffFocus = (s_diffFocus + 2) % 3;
+            g_audio.playSfx(SfxId::swing);
+            redrawMenuSub();
+        } else if (g_input.down & KEY_DOWN) {
+            s_diffFocus = (s_diffFocus + 1) % 3;
+            g_audio.playSfx(SfxId::swing);
+            redrawMenuSub();
+        } else if (g_input.interactDown()) {
+            activateDifficulty(s_diffFocus);
+            return;
+        } else if (g_input.attackDown()) {
+            activateDifficulty(2);
+            return;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (SceneUi::touchInTiles(DIFF_BTN_TX, DIFF_BTN_TY0 + i * DIFF_BTN_STEP, DIFF_BTN_W, 3)) {
+                s_diffFocus = i;
+                activateDifficulty(i);
+                return;
+            }
+        }
+        return;
+    }
     if (g_input.down & KEY_UP) {
         s_menuFocus = (s_menuFocus + MENU_BTN_COUNT - 1) % MENU_BTN_COUNT;
         g_audio.playSfx(SfxId::swing);
