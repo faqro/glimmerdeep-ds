@@ -1,0 +1,20 @@
+# Build artifacts
+build/
+*.nds
+*.elf
+*.map
+*.arm7
+*.arm9
+*.o
+*.d
+*.bin
+!nitrofs/**/*.bin
+
+# Save files
+*.sav
+
+# Editor / IDE / OS
+compile_commands.json
+.vscode/
+.DS_Store
+Thumbs.db

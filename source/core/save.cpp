@@ -1,0 +1,224 @@
+#include "save.hpp"
+#include "../data/enemies.hpp"
+#include "../data/weapons.hpp"
+#include "../data/items.hpp"
+#include <fat.h>
+#include <nds.h>
+#include <cstdio>
+#include <cstddef>
+#include <cstring>
+#include <string_view>
+
+SaveManager g_save;
+
+static constexpr const char* SAVE_PATH = "fat:/glimmerdeep.sav";
+static constexpr int WEAPON_COUNT = (int)Data::WEAPONS.size();
+static constexpr int CONSUMABLE_COUNT = (int)Data::CONSUMABLES.size();
+static constexpr int ARTIFACT_COUNT = (int)Data::ARTIFACTS.size();
+
+namespace {
+
+struct JournalV2 {
+    uint64_t enemiesDiscovered;
+    uint16_t bossesDiscovered;
+    uint64_t weaponsDiscovered;
+    uint64_t itemsDiscovered;
+    uint32_t bestSoloTimeMs;
+    uint16_t runsCompleted;
+    uint16_t runsAttempted;
+};
+struct SaveV2 { uint32_t magic; uint16_t version; GameSettings settings; JournalV2 journal; };
+
+// Legacy saves only kept bitmasks, so discovery order falls back to index order.
+void rebuildOrder(JournalSave& j) {
+    j.enemyOrderCount = j.bossOrderCount = j.itemOrderCount = 0;
+    for (int i = 0; i < (int)Data::ENEMIES.size(); i++)
+        if (j.enemiesDiscovered & (1ULL << i)) j.enemyOrder[j.enemyOrderCount++] = (uint8_t)i;
+    for (int i = 0; i < (int)Data::BOSSES.size(); i++)
+        if (j.bossesDiscovered & (1u << i)) j.bossOrder[j.bossOrderCount++] = (uint8_t)i;
+    for (int i = 0; i < WEAPON_COUNT; i++)
+        if (j.weaponsDiscovered & (1ULL << i)) j.itemOrder[j.itemOrderCount++] = (uint8_t)i;
+    for (int i = 0; i < CONSUMABLE_COUNT + ARTIFACT_COUNT; i++)
+        if (j.itemsDiscovered & (1ULL << i)) j.itemOrder[j.itemOrderCount++] = (uint8_t)(WEAPON_COUNT + i);
+}
+
+int unifiedItemIndex(const char* id) {
+    for (int i = 0; i < WEAPON_COUNT; i++)
+        if (std::string_view(id) == Data::WEAPONS[i].id) return i;
+    for (int i = 0; i < CONSUMABLE_COUNT; i++)
+        if (std::string_view(id) == Data::CONSUMABLES[i].id) return WEAPON_COUNT + i;
+    for (int i = 0; i < ARTIFACT_COUNT; i++)
+        if (std::string_view(id) == Data::ARTIFACTS[i].id) return WEAPON_COUNT + CONSUMABLE_COUNT + i;
+    return -1;
+}
+
+uint32_t checksumOf(const SaveData& d) {
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(&d);
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < offsetof(SaveData, checksum); i++) {
+        a = (a + p[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return (b << 16) | a;
+}
+
+static_assert(sizeof(SaveData) <= 512, "save must fit the smallest (512 byte) cartridge EEPROM");
+
+} // namespace
+
+void SaveManager::init() {
+    fatReady_ = fatInitDefault();
+    sysSetCardOwner(BUS_OWNER_ARM9);
+    cartType_ = cardEepromGetType();
+    load();
+}
+
+// Validates a raw save image (current v4 with checksum, or legacy v1-v3) and converts it into `out`.
+bool SaveManager::accept(const uint8_t* buf, size_t len, SaveData& out) {
+    if (len < sizeof(uint32_t) + sizeof(uint16_t)) return false;
+    uint32_t magic;
+    uint16_t ver;
+    std::memcpy(&magic, buf, sizeof(magic));
+    std::memcpy(&ver, buf + sizeof(magic), sizeof(ver));
+    if (magic != 0x474C4D52u) return false;
+    if (ver == 4) {
+        if (len < sizeof(SaveData)) return false;
+        SaveData tmp;
+        std::memcpy(&tmp, buf, sizeof(tmp));
+        if (tmp.checksum != checksumOf(tmp) || tmp.leaderboardCount > LEADERBOARD_MAX) return false;
+        out = tmp;
+        return true;
+    }
+    if (ver == 3 && len >= offsetof(SaveData, nyar)) {
+        SaveData tmp;
+        std::memcpy(static_cast<void*>(&tmp), buf, offsetof(SaveData, nyar));
+        tmp.version = 4;
+        out = tmp;
+        return true;
+    }
+    if ((ver == 2 || ver == 1) && len >= sizeof(SaveV2)) {
+        SaveV2 old{};
+        std::memcpy(&old, buf, sizeof(old));
+        SaveData tmp;
+        tmp.settings = old.settings;
+        JournalSave& j = tmp.journal;
+        j.enemiesDiscovered = old.journal.enemiesDiscovered;
+        j.bossesDiscovered = old.journal.bossesDiscovered;
+        j.weaponsDiscovered = old.journal.weaponsDiscovered;
+        j.itemsDiscovered = old.journal.itemsDiscovered;
+        j.bestSoloTimeMs = old.journal.bestSoloTimeMs;
+        j.runsCompleted = old.journal.runsCompleted;
+        j.runsAttempted = old.journal.runsAttempted;
+        rebuildOrder(j);
+        out = tmp;
+        return true;
+    }
+    return false;
+}
+
+bool SaveManager::readFat(SaveData& out) {
+    if (!fatReady_) return false;
+    FILE* f = std::fopen(SAVE_PATH, "rb");
+    if (!f) return false;
+    uint8_t buf[sizeof(SaveData)];
+    size_t n = std::fread(buf, 1, sizeof(buf), f);
+    std::fclose(f);
+    return accept(buf, n, out);
+}
+
+bool SaveManager::readCart(SaveData& out) {
+    if (cartType_ <= 0) return false;
+    uint8_t buf[sizeof(SaveData)];
+    cardReadEeprom(0, buf, sizeof(buf), cartType_);
+    return accept(buf, sizeof(buf), out);
+}
+
+// Flash carts with an SD card keep a file; plain cartridges / emulators keep it in the cartridge's backup memory.
+void SaveManager::load() {
+    SaveData tmp;
+    if (readFat(tmp) || readCart(tmp)) data_ = tmp;
+}
+
+void SaveManager::persist() {
+    data_.version = 4;
+    data_.checksum = checksumOf(data_);
+    if (fatReady_) {
+        FILE* f = std::fopen(SAVE_PATH, "wb");
+        if (f) {
+            std::fwrite(&data_, 1, sizeof(data_), f);
+            std::fclose(f);
+        }
+    }
+    if (cartType_ > 0) {
+        if (cartType_ == 3) cardEepromSectorErase(0);
+        cardWriteEeprom(0, reinterpret_cast<uint8_t*>(&data_), sizeof(data_), cartType_);
+    }
+}
+
+void SaveManager::addLeaderboardEntry(uint32_t elapsedMs, uint32_t kills) {
+    int n = data_.leaderboardCount;
+    int pos = n;
+    for (int i = 0; i < n; i++) {
+        if (elapsedMs < data_.leaderboard[i].elapsedMs) { pos = i; break; }
+    }
+    if (pos >= LEADERBOARD_MAX) return;
+    if (n < LEADERBOARD_MAX) n++;
+    for (int i = n - 1; i > pos; i--) data_.leaderboard[i] = data_.leaderboard[i - 1];
+    data_.leaderboard[pos] = { elapsedMs, kills };
+    data_.leaderboardCount = (uint8_t)n;
+    persist();
+}
+
+void SaveManager::discoverEnemy(const char* id) {
+    if (!id) return;
+    for (size_t i = 0; i < Data::ENEMIES.size(); i++) {
+        if (std::string_view(id) == Data::ENEMIES[i].id) {
+            uint64_t bit = 1ULL << i;
+            if ((data_.journal.enemiesDiscovered & bit) == 0) {
+                data_.journal.enemiesDiscovered |= bit;
+                data_.journal.enemyOrder[data_.journal.enemyOrderCount++] = (uint8_t)i;
+                persist();
+            }
+            return;
+        }
+    }
+}
+
+void SaveManager::discoverBoss(const char* id) {
+    if (!id) return;
+    for (size_t i = 0; i < Data::BOSSES.size(); i++) {
+        if (std::string_view(id) == Data::BOSSES[i].id) {
+            uint16_t bit = (uint16_t)(1u << i);
+            if ((data_.journal.bossesDiscovered & bit) == 0) {
+                data_.journal.bossesDiscovered |= bit;
+                data_.journal.bossOrder[data_.journal.bossOrderCount++] = (uint8_t)i;
+                persist();
+            }
+            return;
+        }
+    }
+}
+
+void SaveManager::discoverItem(const char* id) {
+    if (!id) return;
+    int u = unifiedItemIndex(id);
+    if (u < 0 || isItemDiscovered(u)) return;
+    if (u < WEAPON_COUNT) data_.journal.weaponsDiscovered |= (1ULL << u);
+    else data_.journal.itemsDiscovered |= (1ULL << (u - WEAPON_COUNT));
+    data_.journal.itemOrder[data_.journal.itemOrderCount++] = (uint8_t)u;
+    persist();
+}
+
+bool SaveManager::isItemDiscovered(int u) const {
+    if (u < 0) return false;
+    if (u < WEAPON_COUNT) return isWeaponDiscovered(u);
+    return isOtherItemDiscovered(u - WEAPON_COUNT);
+}
+
+void SaveManager::unlockAllJournal() {
+    for (const auto& e : Data::ENEMIES) discoverEnemy(e.id);
+    for (const auto& b : Data::BOSSES) discoverBoss(b.id);
+    for (const auto& w : Data::WEAPONS) discoverItem(w.id);
+    for (const auto& c : Data::CONSUMABLES) discoverItem(c.id);
+    for (const auto& a : Data::ARTIFACTS) discoverItem(a.id);
+}

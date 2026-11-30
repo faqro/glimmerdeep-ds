@@ -1,0 +1,36 @@
+name: Build & Release Nintendo DS ROM
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-nds:
+    runs-on: ubuntu-latest
+    container:
+      image: skylyrac/blocksds:slim-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build glimmerdeep.nds
+        run: |
+          make -j"$(nproc)"
+          ls -lh glimmerdeep.nds
+
+      - name: Upload ROM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmerdeep-nds
+          path: glimmerdeep.nds
+
+      - name: Attach ROM to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: glimmerdeep.nds
