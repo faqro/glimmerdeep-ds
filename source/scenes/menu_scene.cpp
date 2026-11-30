@@ -43,10 +43,15 @@ void SceneManager::finishRun(const RunResult& res) {
     lastResult_ = res;
     g_save.journal().runsAttempted++;
     if (res.victory && !runUsedCheats_) {
-        g_save.journal().runsCompleted++;
-        g_save.addLeaderboardEntry(res.elapsedMs, res.kills);
-        if (g_save.journal().bestSoloTimeMs == 0 || res.elapsedMs < g_save.journal().bestSoloTimeMs) {
-            g_save.journal().bestSoloTimeMs = res.elapsedMs;
+        if (difficulty_ == Difficulty::easy) {
+            g_save.runsCompletedEasy()++;
+            g_save.addLeaderboardEntry(BoardDifficulty::easy, res.elapsedMs, res.kills);
+        } else {
+            g_save.journal().runsCompleted++;
+            g_save.addLeaderboardEntry(BoardDifficulty::normal, res.elapsedMs, res.kills);
+            if (g_save.journal().bestSoloTimeMs == 0 || res.elapsedMs < g_save.journal().bestSoloTimeMs) {
+                g_save.journal().bestSoloTimeMs = res.elapsedMs;
+            }
         }
     }
     g_save.persist();

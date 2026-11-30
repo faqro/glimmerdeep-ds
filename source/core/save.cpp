@@ -29,6 +29,17 @@ struct JournalV2 {
 };
 struct SaveV2 { uint32_t magic; uint16_t version; GameSettings settings; JournalV2 journal; };
 
+struct SaveV4 {
+    uint32_t magic;
+    uint16_t version;
+    GameSettings settings;
+    JournalSave journal;
+    NyarHistorySave nyar;
+    LeaderboardEntry leaderboard[LEADERBOARD_MAX];
+    uint8_t leaderboardCount;
+    uint32_t checksum;
+};
+
 // Legacy saves only kept bitmasks, so discovery order falls back to index order.
 void rebuildOrder(JournalSave& j) {
     j.enemyOrderCount = j.bossOrderCount = j.itemOrderCount = 0;
@@ -62,6 +73,16 @@ uint32_t checksumOf(const SaveData& d) {
     return (b << 16) | a;
 }
 
+uint32_t checksumOfV4(const SaveV4& d) {
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(&d);
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < offsetof(SaveV4, checksum); i++) {
+        a = (a + p[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return (b << 16) | a;
+}
+
 static_assert(sizeof(SaveData) <= 512, "save must fit the smallest (512 byte) cartridge EEPROM");
 
 } // namespace
@@ -79,7 +100,7 @@ void SaveManager::init() {
     load();
 }
 
-// Validates a raw save image (current v4 with checksum, or legacy v1-v3) and converts it into `out`.
+// Validates a raw save image (current v5 with checksum, or legacy v1-v4) and converts it into `out`.
 bool SaveManager::accept(const uint8_t* buf, size_t len, SaveData& out) {
     if (len < sizeof(uint32_t) + sizeof(uint16_t)) return false;
     uint32_t magic;
@@ -87,18 +108,32 @@ bool SaveManager::accept(const uint8_t* buf, size_t len, SaveData& out) {
     std::memcpy(&magic, buf, sizeof(magic));
     std::memcpy(&ver, buf + sizeof(magic), sizeof(ver));
     if (magic != 0x474C4D52u) return false;
-    if (ver == 4) {
+    if (ver == 5) {
         if (len < sizeof(SaveData)) return false;
         SaveData tmp;
         std::memcpy(&tmp, buf, sizeof(tmp));
-        if (tmp.checksum != checksumOf(tmp) || tmp.leaderboardCount > LEADERBOARD_MAX) return false;
+        if (tmp.checksum != checksumOf(tmp) || tmp.leaderboardCount > LEADERBOARD_MAX || tmp.leaderboardEasyCount > LEADERBOARD_MAX) return false;
+        out = tmp;
+        return true;
+    }
+    if (ver == 4) {
+        if (len < sizeof(SaveV4)) return false;
+        SaveV4 old;
+        std::memcpy(&old, buf, sizeof(old));
+        if (old.checksum != checksumOfV4(old) || old.leaderboardCount > LEADERBOARD_MAX) return false;
+        SaveData tmp;
+        tmp.settings = old.settings;
+        tmp.journal = old.journal;
+        tmp.nyar = old.nyar;
+        std::memcpy(tmp.leaderboard, old.leaderboard, sizeof(tmp.leaderboard));
+        tmp.leaderboardCount = old.leaderboardCount; // older runs had no difficulty split; they stay on the Normal board
         out = tmp;
         return true;
     }
     if (ver == 3 && len >= offsetof(SaveData, nyar)) {
         SaveData tmp;
         std::memcpy(static_cast<void*>(&tmp), buf, offsetof(SaveData, nyar));
-        tmp.version = 4;
+        tmp.version = 5;
         out = tmp;
         return true;
     }
@@ -146,7 +181,7 @@ void SaveManager::load() {
 }
 
 void SaveManager::persist() {
-    data_.version = 4;
+    data_.version = 5;
     data_.checksum = checksumOf(data_);
     dirty_ = false;
     if (data_.checksum == lastWrittenChecksum_) return; // nothing changed since the last write
@@ -164,17 +199,20 @@ void SaveManager::persist() {
     }
 }
 
-void SaveManager::addLeaderboardEntry(uint32_t elapsedMs, uint32_t kills) {
-    int n = data_.leaderboardCount;
+void SaveManager::addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills) {
+    const bool easy = d == BoardDifficulty::easy;
+    LeaderboardEntry* board = easy ? data_.leaderboardEasy : data_.leaderboard;
+    uint8_t& count = easy ? data_.leaderboardEasyCount : data_.leaderboardCount;
+    int n = count;
     int pos = n;
     for (int i = 0; i < n; i++) {
-        if (elapsedMs < data_.leaderboard[i].elapsedMs) { pos = i; break; }
+        if (elapsedMs < board[i].elapsedMs) { pos = i; break; }
     }
     if (pos >= LEADERBOARD_MAX) return;
     if (n < LEADERBOARD_MAX) n++;
-    for (int i = n - 1; i > pos; i--) data_.leaderboard[i] = data_.leaderboard[i - 1];
-    data_.leaderboard[pos] = { elapsedMs, kills };
-    data_.leaderboardCount = (uint8_t)n;
+    for (int i = n - 1; i > pos; i--) board[i] = board[i - 1];
+    board[pos] = { elapsedMs, kills };
+    count = (uint8_t)n;
     persist();
 }
 

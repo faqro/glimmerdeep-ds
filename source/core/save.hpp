@@ -51,15 +51,22 @@ struct LeaderboardEntry {
 
 constexpr int LEADERBOARD_MAX = 10;
 
+// Normal and Easy keep separate leaderboards
+enum class BoardDifficulty : uint8_t { normal = 0, easy };
+
 struct SaveData {
     uint32_t magic = 0x474C4D52; // "GLMR"
-    uint16_t version = 4;
+    uint16_t version = 5;
     GameSettings settings;
     JournalSave journal;
     // Everything below is absent from v3 saves
     NyarHistorySave nyar;
-    LeaderboardEntry leaderboard[LEADERBOARD_MAX];
+    LeaderboardEntry leaderboard[LEADERBOARD_MAX]; // Normal
     uint8_t leaderboardCount = 0;
+    // Everything below is absent from v4 saves
+    LeaderboardEntry leaderboardEasy[LEADERBOARD_MAX];
+    uint8_t leaderboardEasyCount = 0;
+    uint16_t runsCompletedEasy = 0;
     uint32_t checksum = 0;
 };
 
@@ -80,9 +87,13 @@ public:
     NyarHistorySave& nyar() { return data_.nyar; }
 
     // Solo speedrun victories, fastest first (local replacement for the Steam leaderboard)
-    int leaderboardCount() const { return data_.leaderboardCount; }
-    const LeaderboardEntry& leaderboardEntry(int i) const { return data_.leaderboard[i]; }
-    void addLeaderboardEntry(uint32_t elapsedMs, uint32_t kills);
+    int leaderboardCount(BoardDifficulty d) const { return d == BoardDifficulty::easy ? data_.leaderboardEasyCount : data_.leaderboardCount; }
+    const LeaderboardEntry& leaderboardEntry(BoardDifficulty d, int i) const {
+        return d == BoardDifficulty::easy ? data_.leaderboardEasy[i] : data_.leaderboard[i];
+    }
+    void addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills);
+    uint16_t& runsCompletedEasy() { return data_.runsCompletedEasy; }
+    uint16_t runsCompletedEasy() const { return data_.runsCompletedEasy; }
 
     void discoverEnemy(const char* id);
     void discoverBoss(const char* id);
