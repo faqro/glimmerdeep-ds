@@ -68,8 +68,14 @@ static_assert(sizeof(SaveData) <= 512, "save must fit the smallest (512 byte) ca
 
 void SaveManager::init() {
     fatReady_ = fatInitDefault();
-    sysSetCardOwner(BUS_OWNER_ARM9);
-    cartType_ = cardEepromGetType();
+    // Only probe cartridge backup memory when the ROM carries a real game code (emulator build). Homebrew ('####') ROMs run from a flash
+    // cart, where slot-1 SPI traffic is meaningless and saves live on the SD card instead.
+    const char c0 = __NDSHeader->gameCode[0];
+    cartType_ = 0;
+    if (c0 != '#' && c0 != 0) {
+        sysSetCardOwner(BUS_OWNER_ARM9);
+        cartType_ = cardEepromGetType();
+    }
     load();
 }
 

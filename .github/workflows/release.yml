@@ -18,19 +18,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build glimmerdeep.nds
+      - name: Build glimmerdeep.nds (flashcart) and glimmerdeep-emu.nds (emulator)
         run: |
           make -j"$(nproc)"
-          ls -lh glimmerdeep.nds
+          make emu
+          ls -lh glimmerdeep.nds glimmerdeep-emu.nds
 
       - name: Upload ROM artifact
         uses: actions/upload-artifact@v4
         with:
           name: glimmerdeep-nds
-          path: glimmerdeep.nds
+          path: |
+            glimmerdeep.nds
+            glimmerdeep-emu.nds
 
-      - name: Attach ROM to GitHub Release
+      - name: Attach ROMs to GitHub Release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: glimmerdeep.nds
+          files: |
+            glimmerdeep.nds
+            glimmerdeep-emu.nds

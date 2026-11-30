@@ -28,5 +28,23 @@ CXXFLAGS	+= -O2 -std=c++20 -Wall -Wextra -Wno-unused-parameter -fno-exceptions -
 
 include $(BLOCKSDS)/sys/default_makefiles/rom_arm9/Makefile
 
-# A real game code (instead of '####') makes emulators treat the ROM as a cartridge with backup memory, so cartridge saves work without an SD card
-NDSTOOL_ARGS += -g AGLD 01 GLIMMERDEEP 0 -uc 0
+# DS-only header (unit code 0). The default `glimmerdeep.nds` keeps the homebrew game code ('####'), which is what flash carts (R4, Acekard, ...)
+# expect: they patch DLDI, pass the ROM path so NitroFS works, and saves go to the SD card.
+NDSTOOL_ARGS += -uc 0
+
+# `make emu` additionally writes glimmerdeep-emu.nds with a real game code. Emulators then treat it as a cartridge with backup memory
+# (saves work without an SD card). Do not use that file on a flash cart.
+EMU_ROM := $(NAME)-emu.nds
+
+.PHONY: emu
+emu: $(ROM)
+	@echo "  NDSTOOL $(EMU_ROM)"
+	$(V)$(BLOCKSDS)/tools/ndstool/ndstool -c $(EMU_ROM) \
+		-7 $(ARM7ELF) -9 $(ELF) \
+		-b $(GAME_ICON) "$(GAME_FULL_TITLE)" \
+		$(NDSTOOL_ARGS) -g AGLD 01 GLIMMERDEEP 0
+
+clean: clean-emu
+.PHONY: clean-emu
+clean-emu:
+	$(V)$(RM) $(EMU_ROM)
