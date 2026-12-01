@@ -30,15 +30,8 @@ void drawButtons() {
 
 void enterRun() {
     if (!s_canEnter || s_entered) return;
-    s_entered = true;
-    s_focus = 1;
-    int rank = g_scenes.enterLastRunOnAllRuns();
-    g_audio.playSfx(rank >= 0 ? SfxId::unlock : SfxId::hit);
-    char buf[40];
-    if (rank >= 0) std::snprintf(buf, sizeof(buf), "ENTERED ON ALL RUNS: #%d", rank + 1);
-    else std::snprintf(buf, sizeof(buf), "NOT ENOUGH TO PLACE ON ALL RUNS");
-    Gfx::drawTextCentered(false, 19, buf, rank >= 0 ? Gfx::COL_MINT : Gfx::COL_PURPLE);
-    drawButtons();
+    g_audio.playSfx(SfxId::pickup);
+    g_scenes.beginNameEntry(false); // name prompt, then back here with the rank
 }
 
 } // namespace
@@ -51,9 +44,9 @@ void gameoverSceneEnter() {
     s_glowMs = 0;
 
     const auto& r = g_scenes.lastResult();
-    s_canEnter = !r.victory && !g_scenes.runUsedCheats();
-    s_entered = false;
-    s_focus = s_canEnter ? 0 : 1;
+    s_canEnter = !r.victory && g_scenes.canEnterLastRun();
+    s_entered = g_scenes.lastRunEntered();
+    s_focus = (s_canEnter && !s_entered) ? 0 : 1;
     Gfx::clearText(false);
     Gfx::clearText(true);
     Gfx::g_renderer.clearRoomMap();
@@ -71,6 +64,12 @@ void gameoverSceneEnter() {
     if (s_canEnter) {
         std::snprintf(buf, sizeof(buf), "Floors Cleared: %d  Rooms: %d", r.levelsCompleted, r.roomsCompleted);
         Gfx::drawTextCentered(false, 17, buf, Gfx::COL_MINT);
+    }
+    if (s_entered) {
+        const int rank = g_scenes.lastRunRank();
+        if (rank >= 0) std::snprintf(buf, sizeof(buf), "ENTERED ON ALL RUNS: #%d", rank + 1);
+        else std::snprintf(buf, sizeof(buf), "NOT ENOUGH TO PLACE ON ALL RUNS");
+        Gfx::drawTextCentered(false, 19, buf, rank >= 0 ? Gfx::COL_MINT : Gfx::COL_PURPLE);
     }
 
     drawButtons();

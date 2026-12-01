@@ -29,6 +29,7 @@ void SceneManager::start(SceneId id) {
         case SceneId::gameover:    SceneUi::setSplash(false); gameoverSceneEnter(); break;
         case SceneId::credits:     creditsSceneEnter(); break;
         case SceneId::achievements: SceneUi::setSplash(false); achievementsSceneEnter(); break;
+        case SceneId::nameentry:   SceneUi::setSplash(false); nameentrySceneEnter(); break;
         default: break;
     }
 }
@@ -42,28 +43,51 @@ void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturn
     gameSceneEnter(tutorial, seed);
 }
 
-int SceneManager::enterLastRunOnAllRuns() {
-    if (runUsedCheats_) return -1;
+int SceneManager::recordAllRuns(uint16_t name) {
     RunEntry e;
     e.levels = (uint8_t)lastResult_.levelsCompleted;
     e.rooms = (uint16_t)std::min(lastResult_.roomsCompleted, 65535);
     e.kills = (uint16_t)std::min<uint32_t>(lastResult_.kills, 65535);
     e.easy = difficulty_ == Difficulty::easy ? 1 : 0;
-    return g_save.addAllRunsEntry(e);
+    return g_save.addAllRunsEntry(e, name);
+}
+
+void SceneManager::beginNameEntry(bool victory) {
+    nameEntryVictory_ = victory;
+    start(SceneId::nameentry);
+}
+
+void SceneManager::finishNameEntry(uint16_t name, bool skip) {
+    if (nameEntryVictory_) {
+        // A victory is always recorded; skipping the prompt just leaves it anonymous
+        const RunResult& res = lastResult_;
+        const BoardDifficulty board = difficulty_ == Difficulty::easy ? BoardDifficulty::easy : BoardDifficulty::normal;
+        g_save.addLeaderboardEntry(board, res.elapsedMs, res.kills, name);
+        lastRunRank_ = recordAllRuns(name);
+        lastRunEntered_ = true;
+        g_save.persist();
+        start(SceneId::credits);
+        return;
+    }
+    if (!skip) {
+        lastRunRank_ = recordAllRuns(name);
+        lastRunEntered_ = true;
+        g_save.persist();
+    }
+    start(SceneId::gameover);
 }
 
 void SceneManager::finishRun(const RunResult& res) {
     lastResult_ = res;
+    lastRunEntered_ = false;
+    lastRunRank_ = -1;
     g_save.journal().runsAttempted++;
-    if (res.victory && !runUsedCheats_) {
-        // Victories are entered on the All Runs board automatically; defeats are entered from the game-over screen
-        enterLastRunOnAllRuns();
+    const bool recordable = res.victory && !runUsedCheats_;
+    if (recordable) {
         if (difficulty_ == Difficulty::easy) {
             g_save.runsCompletedEasy()++;
-            g_save.addLeaderboardEntry(BoardDifficulty::easy, res.elapsedMs, res.kills);
         } else {
             g_save.journal().runsCompleted++;
-            g_save.addLeaderboardEntry(BoardDifficulty::normal, res.elapsedMs, res.kills);
             if (g_save.journal().bestSoloTimeMs == 0 || res.elapsedMs < g_save.journal().bestSoloTimeMs) {
                 g_save.journal().bestSoloTimeMs = res.elapsedMs;
             }
@@ -71,7 +95,8 @@ void SceneManager::finishRun(const RunResult& res) {
     }
     g_save.persist();
     g_audio.stopBossLaughLoop();
-    start(res.victory ? SceneId::credits : SceneId::gameover);
+    if (recordable) beginNameEntry(true);
+    else start(res.victory ? SceneId::credits : SceneId::gameover);
 }
 
 void SceneManager::finishTutorial() {
@@ -96,6 +121,7 @@ void SceneManager::update() {
         case SceneId::gameover:    gameoverSceneUpdate(); break;
         case SceneId::credits:     creditsSceneUpdate(); break;
         case SceneId::achievements: achievementsSceneUpdate(); break;
+        case SceneId::nameentry:   nameentrySceneUpdate(); break;
     }
 }
 
@@ -109,6 +135,7 @@ void SceneManager::render() {
         case SceneId::gameover:    gameoverSceneRender(); break;
         case SceneId::credits:     creditsSceneRender(); break;
         case SceneId::achievements: achievementsSceneRender(); break;
+        case SceneId::nameentry:   nameentrySceneRender(); break;
     }
 }
 

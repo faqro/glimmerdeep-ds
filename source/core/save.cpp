@@ -71,6 +71,25 @@ struct SaveV6 {
     uint32_t checksum;
 };
 
+struct SaveV7 {
+    uint32_t magic;
+    uint16_t version;
+    GameSettings settings;
+    JournalSave journal;
+    NyarHistorySave nyar;
+    LeaderboardEntry leaderboard[LEADERBOARD_MAX];
+    uint8_t leaderboardCount;
+    LeaderboardEntry leaderboardEasy[LEADERBOARD_MAX];
+    uint8_t leaderboardEasyCount;
+    uint16_t runsCompletedEasy;
+    RunEntry allRuns[LEADERBOARD_MAX];
+    uint8_t allRunsCount;
+    uint32_t achievements;
+    uint16_t totalDeaths;
+    uint16_t spikeStabs;
+    uint32_t checksum;
+};
+
 // Legacy saves only kept bitmasks, so discovery order falls back to index order.
 void rebuildOrder(JournalSave& j) {
     j.enemyOrderCount = j.bossOrderCount = j.itemOrderCount = 0;
@@ -134,6 +153,16 @@ uint32_t checksumOfV6(const SaveV6& d) {
     return (b << 16) | a;
 }
 
+uint32_t checksumOfV7(const SaveV7& d) {
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(&d);
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < offsetof(SaveV7, checksum); i++) {
+        a = (a + p[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return (b << 16) | a;
+}
+
 static_assert(sizeof(SaveData) <= 512, "save must fit the smallest (512 byte) cartridge EEPROM");
 
 } // namespace
@@ -151,7 +180,7 @@ void SaveManager::init() {
     load();
 }
 
-// Validates a raw save image (current v7 with checksum, or legacy v1-v6) and converts it into `out`.
+// Validates a raw save image (current v8 with checksum, or legacy v1-v7) and converts it into `out`.
 bool SaveManager::accept(const uint8_t* buf, size_t len, SaveData& out) {
     if (len < sizeof(uint32_t) + sizeof(uint16_t)) return false;
     uint32_t magic;
@@ -159,12 +188,35 @@ bool SaveManager::accept(const uint8_t* buf, size_t len, SaveData& out) {
     std::memcpy(&magic, buf, sizeof(magic));
     std::memcpy(&ver, buf + sizeof(magic), sizeof(ver));
     if (magic != 0x474C4D52u) return false;
-    if (ver == 7) {
+    if (ver == 8) {
         if (len < sizeof(SaveData)) return false;
         SaveData tmp;
         std::memcpy(&tmp, buf, sizeof(tmp));
         if (tmp.checksum != checksumOf(tmp) || tmp.leaderboardCount > LEADERBOARD_MAX || tmp.leaderboardEasyCount > LEADERBOARD_MAX ||
             tmp.allRunsCount > LEADERBOARD_MAX) return false;
+        out = tmp;
+        return true;
+    }
+    if (ver == 7) {
+        if (len < sizeof(SaveV7)) return false;
+        SaveV7 old;
+        std::memcpy(&old, buf, sizeof(old));
+        if (old.checksum != checksumOfV7(old) || old.leaderboardCount > LEADERBOARD_MAX || old.leaderboardEasyCount > LEADERBOARD_MAX ||
+            old.allRunsCount > LEADERBOARD_MAX) return false;
+        SaveData tmp; // entries recorded before names existed keep name 0 ("---")
+        tmp.settings = old.settings;
+        tmp.journal = old.journal;
+        tmp.nyar = old.nyar;
+        std::memcpy(tmp.leaderboard, old.leaderboard, sizeof(tmp.leaderboard));
+        tmp.leaderboardCount = old.leaderboardCount;
+        std::memcpy(tmp.leaderboardEasy, old.leaderboardEasy, sizeof(tmp.leaderboardEasy));
+        tmp.leaderboardEasyCount = old.leaderboardEasyCount;
+        tmp.runsCompletedEasy = old.runsCompletedEasy;
+        std::memcpy(tmp.allRuns, old.allRuns, sizeof(tmp.allRuns));
+        tmp.allRunsCount = old.allRunsCount;
+        tmp.achievements = old.achievements;
+        tmp.totalDeaths = old.totalDeaths;
+        tmp.spikeStabs = old.spikeStabs;
         out = tmp;
         return true;
     }
@@ -222,7 +274,7 @@ bool SaveManager::accept(const uint8_t* buf, size_t len, SaveData& out) {
     if (ver == 3 && len >= offsetof(SaveData, nyar)) {
         SaveData tmp;
         std::memcpy(static_cast<void*>(&tmp), buf, offsetof(SaveData, nyar));
-        tmp.version = 7;
+        tmp.version = 8;
         out = tmp;
         return true;
     }
@@ -270,7 +322,7 @@ void SaveManager::load() {
 }
 
 void SaveManager::persist() {
-    data_.version = 7;
+    data_.version = 8;
     data_.checksum = checksumOf(data_);
     dirty_ = false;
     if (data_.checksum == lastWrittenChecksum_) return; // nothing changed since the last write
@@ -288,9 +340,10 @@ void SaveManager::persist() {
     }
 }
 
-void SaveManager::addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills) {
+void SaveManager::addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills, uint16_t name) {
     const bool easy = d == BoardDifficulty::easy;
     LeaderboardEntry* board = easy ? data_.leaderboardEasy : data_.leaderboard;
+    uint16_t* names = easy ? data_.leaderboardEasyNames : data_.leaderboardNames;
     uint8_t& count = easy ? data_.leaderboardEasyCount : data_.leaderboardCount;
     int n = count;
     int pos = n;
@@ -299,13 +352,14 @@ void SaveManager::addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uin
     }
     if (pos >= LEADERBOARD_MAX) return;
     if (n < LEADERBOARD_MAX) n++;
-    for (int i = n - 1; i > pos; i--) board[i] = board[i - 1];
+    for (int i = n - 1; i > pos; i--) { board[i] = board[i - 1]; names[i] = names[i - 1]; }
     board[pos] = { elapsedMs, kills };
+    names[pos] = name;
     count = (uint8_t)n;
     persist();
 }
 
-int SaveManager::addAllRunsEntry(const RunEntry& e) {
+int SaveManager::addAllRunsEntry(const RunEntry& e, uint16_t name) {
     int n = data_.allRunsCount;
     int pos = n;
     for (int i = 0; i < n; i++) {
@@ -315,8 +369,9 @@ int SaveManager::addAllRunsEntry(const RunEntry& e) {
     }
     if (pos >= LEADERBOARD_MAX) return -1;
     if (n < LEADERBOARD_MAX) n++;
-    for (int i = n - 1; i > pos; i--) data_.allRuns[i] = data_.allRuns[i - 1];
+    for (int i = n - 1; i > pos; i--) { data_.allRuns[i] = data_.allRuns[i - 1]; data_.allRunsNames[i] = data_.allRunsNames[i - 1]; }
     data_.allRuns[pos] = e;
+    data_.allRunsNames[pos] = name;
     data_.allRunsCount = (uint8_t)n;
     persist();
     return pos;

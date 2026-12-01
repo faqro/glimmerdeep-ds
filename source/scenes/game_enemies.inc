@@ -148,6 +148,13 @@ ITCM_CODE static bool enemyBoxFree(const RoomData& r, fx32 cx, fx32 cy) {
            !isTileSolid(r, (x + EN_BODY) / TILE_SIZE, (y + EN_BODY) / TILE_SIZE);
 }
 
+// Instant displacement (knockback / sonic wave): each axis only moves if the enemy's whole body still fits. Enemies already overlapping a
+// wall are treated as "stuck" by enemyIntegrate and walk freely, so shoving one into the wall rim lets it escape out of the map.
+static void enemyShove(const RoomData& r, EnemySpawn& e, int nx, int ny) {
+    if (enemyBoxFree(r, toFx(nx), e.yFx)) { e.xFx = toFx(nx); e.x = (int16_t)nx; }
+    if (enemyBoxFree(r, e.xFx, toFx(ny))) { e.yFx = toFx(ny); e.y = (int16_t)ny; }
+}
+
 ITCM_CODE static void enemyIntegrate(RoomData& r, EnemySpawn& e, int dt) {
     e.blockedMove = false;
     if (e.velXQ == 0 && e.velYQ == 0) return;
@@ -281,10 +288,8 @@ static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng,
     if (knockAng >= 0 && !e.isBoss) {
         int minX = r.isTestRoom ? (21 * TILE_SIZE + 8) : 22;
         int maxX = r.widthTiles * TILE_SIZE - 22, maxY = r.heightTiles * TILE_SIZE - 22;
-        e.xFx = toFx(clampInt(e.x + toInt(fxCos(knockAng) * 14), minX, maxX < minX ? minX : maxX));
-        e.yFx = toFx(clampInt(e.y + toInt(fxSin(knockAng) * 14), 22, maxY < 22 ? 22 : maxY));
-        e.x = (int16_t)toInt(e.xFx);
-        e.y = (int16_t)toInt(e.yFx);
+        enemyShove(r, e, clampInt(e.x + toInt(fxCos(knockAng) * 14), minX, maxX < minX ? minX : maxX),
+                   clampInt(e.y + toInt(fxSin(knockAng) * 14), 22, maxY < 22 ? 22 : maxY));
     }
     if (e.hp <= 0) killEnemy(r, e);
 }

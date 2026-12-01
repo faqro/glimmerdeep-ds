@@ -51,6 +51,32 @@ struct LeaderboardEntry {
 
 constexpr int LEADERBOARD_MAX = 10;
 
+// Leaderboard names are arcade-style initials: NAME_LEN characters of 5 bits each packed into a uint16 (0 = unnamed, shown as "---").
+// Alphabet: index 0 = space, 1..26 = A..Z, then . - ! ? *
+constexpr int NAME_LEN = 3;
+constexpr int NAME_ALPHABET = 32;
+inline char nameChar(int idx) {
+    static const char kChars[NAME_ALPHABET + 1] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ.-!?*";
+    return kChars[idx & 31];
+}
+inline uint16_t packName(const uint8_t idx[NAME_LEN]) {
+    uint16_t v = 0;
+    for (int i = 0; i < NAME_LEN; i++) v = (uint16_t)(v | ((idx[i] & 31) << (5 * i)));
+    return v;
+}
+inline void unpackName(uint16_t v, uint8_t idx[NAME_LEN]) {
+    for (int i = 0; i < NAME_LEN; i++) idx[i] = (uint8_t)((v >> (5 * i)) & 31);
+}
+// Writes NAME_LEN characters + NUL; an unnamed entry (0) or all-space name reads "---"
+inline void formatName(uint16_t v, char out[NAME_LEN + 1]) {
+    uint8_t idx[NAME_LEN];
+    unpackName(v, idx);
+    bool any = false;
+    for (int i = 0; i < NAME_LEN; i++) { out[i] = nameChar(idx[i]); if (idx[i]) any = true; }
+    out[NAME_LEN] = '\0';
+    if (!any) for (int i = 0; i < NAME_LEN; i++) out[i] = '-';
+}
+
 // "All Runs" board entry: how far a run got, win or lose
 struct RunEntry {
     uint16_t rooms = 0;
@@ -64,7 +90,7 @@ enum class BoardDifficulty : uint8_t { normal = 0, easy };
 
 struct SaveData {
     uint32_t magic = 0x474C4D52; // "GLMR"
-    uint16_t version = 7;
+    uint16_t version = 8;
     GameSettings settings;
     JournalSave journal;
     // Everything below is absent from v3 saves
@@ -82,6 +108,10 @@ struct SaveData {
     uint32_t achievements = 0; // bit per Ach::Id
     uint16_t totalDeaths = 0;
     uint16_t spikeStabs = 0;
+    // Everything below is absent from v7 saves
+    uint16_t leaderboardNames[LEADERBOARD_MAX] = {};
+    uint16_t leaderboardEasyNames[LEADERBOARD_MAX] = {};
+    uint16_t allRunsNames[LEADERBOARD_MAX] = {};
     uint32_t checksum = 0;
 };
 
@@ -106,14 +136,18 @@ public:
     const LeaderboardEntry& leaderboardEntry(BoardDifficulty d, int i) const {
         return d == BoardDifficulty::easy ? data_.leaderboardEasy[i] : data_.leaderboard[i];
     }
-    void addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills);
+    void addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills, uint16_t name);
+    uint16_t leaderboardName(BoardDifficulty d, int i) const {
+        return d == BoardDifficulty::easy ? data_.leaderboardEasyNames[i] : data_.leaderboardNames[i];
+    }
     uint16_t& runsCompletedEasy() { return data_.runsCompletedEasy; }
     uint16_t runsCompletedEasy() const { return data_.runsCompletedEasy; }
 
     // "All Runs": furthest runs first (most floors completed, then most rooms completed). Returns the 0-based rank, or -1 if it didn't place.
     int allRunsCount() const { return data_.allRunsCount; }
     const RunEntry& allRunsEntry(int i) const { return data_.allRuns[i]; }
-    int addAllRunsEntry(const RunEntry& e);
+    uint16_t allRunsName(int i) const { return data_.allRunsNames[i]; }
+    int addAllRunsEntry(const RunEntry& e, uint16_t name);
 
     uint32_t& achievements() { return data_.achievements; }
     uint16_t& totalDeaths() { return data_.totalDeaths; }

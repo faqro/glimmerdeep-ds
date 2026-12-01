@@ -217,6 +217,7 @@ static uint32_t s_totalShards = 0;
 static uint32_t s_runStartFrame = 0;
 static int s_camXQ8 = 0, s_camYQ8 = 0, s_camRoomKey = -1;
 static bool s_runEnding = false;
+static uint32_t s_floorSerial = 0; // bumped whenever the floor is replaced mid-frame
 static int s_roomsCompletedPrior = 0; // rooms completed on earlier floors of this run
 // Per-run achievement flags (Ach::FRUGAL / PACIFIST / NO_HEAL / SOLO_FULL_CLEAR)
 static bool s_runBought = false, s_runHurtEnemy = false, s_runHealed = false, s_runSkippedRoom = false;
@@ -777,6 +778,7 @@ static void enterRoom(int gx, int gy, int spawnTx, int spawnTy) {
 }
 
 static void advanceFloor() {
+    s_floorSerial++;
     if (s_isTutorial) {
         // skipTutorial(): mark complete, play unlock, then return to the menu (replay) or start the real run
         g_scenes.finishTutorial();
@@ -1002,6 +1004,7 @@ static void dropActiveItem() {
 
 // Defined in game_enemies.inc: knockAng in brads (-1 = none); melee pops bubbles / cracks ice first
 static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng = -1, bool melee = false);
+static void enemyShove(const RoomData& r, EnemySpawn& e, int nx, int ny);
 static void enemyInitRuntime(EnemySpawn& e, int idx);
 static bool bossUpdate(RoomData& r, EnemySpawn& e, int idx, int dtMs, int playerX, int playerY);
 // Defined in game_bosses.inc
@@ -1816,7 +1819,12 @@ void gameSceneUpdate() {
         holdFire = true;
     }
     if ((g_input.attackDown() || g_input.attackHeld() || holdFire) && s_player.dodgeMs <= 0) firePlayerAttack();
-    if (g_input.interactDown()) handleInteract();
+    if (g_input.interactDown()) {
+        // Taking the exit portal swaps the whole floor: `r` (and everything else this frame still holds) now describes a room of the old floor
+        const uint32_t floorSerial = s_floorSerial;
+        handleInteract();
+        if (floorSerial != s_floorSerial || s_player.gx != r.gx || s_player.gy != r.gy) return;
+    }
 
     // Continuous weapons (Haunter's Eye beam, Flamethrower)
     wUpdateHeldWeapons(r);

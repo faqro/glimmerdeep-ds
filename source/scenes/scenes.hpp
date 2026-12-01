@@ -9,7 +9,8 @@ enum class SceneId : uint8_t {
     settings,
     gameover,
     credits,
-    achievements
+    achievements,
+    nameentry
 };
 
 struct RunResult {
@@ -42,8 +43,14 @@ public:
     bool tutorialReturnToMenu() const { return tutorialReturnToMenu_; }
     // True when the current run started with any cheat enabled (never recorded on the leaderboard / best time)
     bool runUsedCheats() const { return runUsedCheats_; }
-    // Records the last (lost) run on the All Runs board; returns its 0-based rank or -1 if it didn't place. Does nothing if cheats were used.
-    int enterLastRunOnAllRuns();
+    // Defeats are entered from the game-over screen (ENTER RUN), victories right after the final boss: both go through the name-entry screen.
+    bool canEnterLastRun() const { return !runUsedCheats_; }
+    void beginNameEntry(bool victory);
+    bool nameEntryIsVictory() const { return nameEntryVictory_; }
+    // Called by the name-entry screen. name = packed initials (0 = anonymous); skip = don't record a defeat at all.
+    void finishNameEntry(uint16_t name, bool skip);
+    bool lastRunEntered() const { return lastRunEntered_; }
+    int lastRunRank() const { return lastRunRank_; }
     // Chosen on the PLAY prompt; stays in effect for the tutorial and the run that follows it
     Difficulty difficulty() const { return difficulty_; }
     void setDifficulty(Difficulty d) { difficulty_ = d; }
@@ -54,6 +61,10 @@ private:
     RunResult lastResult_{};
     bool tutorialReturnToMenu_ = false;
     bool runUsedCheats_ = false;
+    bool nameEntryVictory_ = false;
+    bool lastRunEntered_ = false;
+    int lastRunRank_ = -1;
+    int recordAllRuns(uint16_t name);
 };
 
 extern SceneManager g_scenes;
@@ -90,3 +101,7 @@ void creditsSceneRender();
 void achievementsSceneEnter();
 void achievementsSceneUpdate();
 void achievementsSceneRender();
+
+void nameentrySceneEnter();
+void nameentrySceneUpdate();
+void nameentrySceneRender();

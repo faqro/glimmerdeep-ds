@@ -44,7 +44,9 @@ void drawAllRuns() {
     Gfx::drawText(false, 2, 7, "#   NAME      LVLS ROOMS KILLS", Gfx::COL_PURPLE);
     for (int i = 0; i < count; i++) {
         const auto& e = g_save.allRunsEntry(i);
-        std::snprintf(buf, sizeof(buf), "%2d. Wanderer  %-4u %-5u %-4u%s", i + 1, (unsigned)e.levels, (unsigned)e.rooms, (unsigned)e.kills, e.easy ? "E" : "");
+        char nm[NAME_LEN + 1];
+        formatName(g_save.allRunsName(i), nm);
+        std::snprintf(buf, sizeof(buf), "%2d. %-8s  %-4u %-5u %-4u%s", i + 1, nm, (unsigned)e.levels, (unsigned)e.rooms, (unsigned)e.kills, e.easy ? "E" : "");
         Gfx::drawText(false, 2, 8 + i, buf, i == 0 ? Gfx::COL_YELLOW : Gfx::COL_WHITE);
     }
 }
@@ -76,7 +78,9 @@ void drawLeaderboard() {
         for (int i = 0; i < count; i++) {
             const auto& e = g_save.leaderboardEntry(board, i);
             formatTime(e.elapsedMs, t, sizeof(t));
-            std::snprintf(buf, sizeof(buf), "%2d. Wanderer  %s  %3lu", i + 1, t, (unsigned long)e.kills);
+            char nm[NAME_LEN + 1];
+            formatName(g_save.leaderboardName(board, i), nm);
+            std::snprintf(buf, sizeof(buf), "%2d. %-8s  %s  %3lu", i + 1, nm, t, (unsigned long)e.kills);
             Gfx::drawText(false, 2, 8 + i, buf, i == 0 ? Gfx::COL_YELLOW : Gfx::COL_WHITE);
         }
         Gfx::drawText(false, 2, 7, "#   NAME      TIME      KILLS", Gfx::COL_PURPLE);

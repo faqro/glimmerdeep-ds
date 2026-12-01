@@ -734,8 +734,7 @@ void wMeleeAttack(const Data::WeaponDef* w, int slotIdx, RoomData& r) {
             if (std::abs(diff) <= 2048) {
                 int nx = clampInt(e.x + toInt(fxCos(eAng) * 11), minX, std::max(minX, W - 22));
                 int ny = clampInt(e.y + toInt(fxSin(eAng) * 11), 22, std::max(22, H - 22));
-                if (!isTileSolid(r, nx / TILE_SIZE, e.y / TILE_SIZE)) { e.x = (int16_t)nx; e.xFx = toFx(nx); }
-                if (!isTileSolid(r, e.x / TILE_SIZE, ny / TILE_SIZE)) { e.y = (int16_t)ny; e.yFx = toFx(ny); }
+                enemyShove(r, e, nx, ny);
                 spawnBurst(e.x, e.y, 0xc084fc, 3);
             }
         }
