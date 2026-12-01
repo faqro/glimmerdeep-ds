@@ -134,6 +134,11 @@ public:
     void drawTopItemEx(int x, int y, int itemIconIdx, const SpriteFx& fx);
     void drawTopProjEx(int x, int y, int projIdx, const SpriteFx& fx);
     void drawTopEnvEx(int x, int y, int envIdx, const SpriteFx& fx);
+    // Nyarlathotep's baked body (tools/export_nyar_art.mjs): four 32x32 sprites drawn at 2x around the boss centre, 6 animation frames.
+    void drawTopNyarBody(int x, int y, int frame, bool hitFlash);
+    // Small round sprites for his tentacles and arm: kind 0 = violet-dark halo, 1 = bright violet halo, 2 = orange arm tip, 3 = plain black.
+    // scaleX256/scaleY256: 256 = 16 px (scaleY256 0 = same as scaleX256). hitFlash fills them white.
+    void drawTopNyarBlob(int x, int y, int kind, int scaleX256, bool hitFlash, int depth = 8900, bool blend = false, int scaleY256 = 0);
     // Hazard crust: 1px edge lines of a lava/acid tile (mask bits: 1 top, 2 bottom, 4 left, 8 right = edges NOT shared
     // with another hazard tile). x,y = tile centre.
     void drawTopRim(int x, int y, int edgeMask, bool acid);
@@ -184,6 +189,8 @@ private:
     uint16_t* vramBig_ = nullptr;
     static constexpr int PART_SLOTS = 12;
     uint16_t* vramPart_ = nullptr;
+    uint16_t* vramNyarBody_ = nullptr;
+    uint16_t* vramNyarBlob_ = nullptr;
     uint32_t partKey_[PART_SLOTS] = {};
     uint32_t partLastUse_[PART_SLOTS] = {};
     bool partDirty_ = false;

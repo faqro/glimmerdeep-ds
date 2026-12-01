@@ -785,6 +785,14 @@ static void bossAiNyar(BCtx& c) {
     if (s.beamState == BBeam::idle && s.armState == BArm::idle) bossChase(c, c.ang, bossSpdQ(c, 1000), B_NYAR_HALF);
     else bossStandStill(c, B_NYAR_HALF);
 
+    // Giant players can't be pinned, grabbed or thrown (a grab/pin already in effect is released)
+    const bool giant = hasStatus(s_player, StatusId::giant);
+    if (giant) {
+        s.nyarGrabbedMs = 0;
+        s.nyarThrowMs = 0;
+        if (s.armState == BArm::holding) s.armState = BArm::recoiling;
+    }
+
     // Enormous curving grabbing tentacle-arm
     if (s.armCdMs > 0) s.armCdMs = std::max(0, s.armCdMs - dt);
     if (s.armState == BArm::idle && s.armCdMs <= 0 && s.beamState == BBeam::idle) {
@@ -796,7 +804,7 @@ static void bossAiNyar(BCtx& c) {
         s.armLenQ8 += 150 * 256 * dt / 1000;
         int len = s.armLenQ8 >> 8;
         int tipX = bx + toInt(fxCos(s.armAng) * len), tipY = by + toInt(fxSin(s.armAng) * len);
-        if (iDistSq(tipX - c.plx, tipY - c.ply) < 15 * 15) {
+        if (!giant && iDistSq(tipX - c.plx, tipY - c.ply) < 15 * 15) {
             s.armState = BArm::holding;
             s.nyarGrabbedMs = 1500;
             damagePlayer(1);
@@ -1154,12 +1162,13 @@ static void bossOnDeath(RoomData& r, EnemySpawn& e) {
 // Decorative boss effects stop emitting once fewer than this many OAM entries remain, so enemy bullets, loot and the HUD stay visible.
 static constexpr int B_OAM_RESERVE = 36;
 
-static void bDot(int x, int y, uint32_t col, int scale = 256) {
+static void bDot(int x, int y, uint32_t col, int scale = 256, int depth = -1) {
     if (Gfx::g_renderer.oamFree() < B_OAM_RESERVE) return;
     static const int16_t spark = projSpr("particle_spark");
     Gfx::Renderer::SpriteFx fx;
     fx.tint = col;
     fx.scaleX = fx.scaleY = scale;
+    fx.depth = depth;
     Gfx::g_renderer.drawTopProjEx(x, y, spark, fx);
 }
 static void bLine(int x0, int y0, int x1, int y1, int spacing, uint32_t col) {
@@ -1182,24 +1191,52 @@ static void bBeam(int x0, int y0, int x1, int y1) {
     Gfx::g_renderer.drawTopLaserFlare(x1, y1);
 }
 
+// Nyarlathotep (updateNyarlathotepBoss steps 1-5): the real sprite stays invisible in Phaser and the figure is drawn procedurally. Here the
+// body (arms, torso, cloak, head, horns, shoulder eyes) is baked into 6 looping frames (tools/export_nyar_art.mjs); the slit eyes, heart glow
+// and the 12 undulating tentacles are drawn live on top of / behind it.
+static int16_t s_nyOffBase[12], s_nyOffTotal[12], s_nyOffWave[12][4];
+static bool s_nyOffInit = false;
+
 static void bossDrawNyarBody(const EnemySpawn& e, int ex, int ey) {
-    uint32_t now = s_eTimeMs;
-    // 12 undulating black tentacles (mid + tip blobs)
-    for (int t = 0; t < 12; t++) {
-        int16_t baseA = (int16_t)((BRAD_FULL * t) / 12 + ((fxSin(ePhase(PHK(0.0011), RB(t * 0.7))) * RB(0.22)) >> FX_SHIFT));
-        int total = 44 + ((fxSin(ePhase(PHK(0.0026), RB(t * 1.4))) * 12) >> FX_SHIFT);
-        for (int sIdx = 3; sIdx <= 6; sIdx += 3) {
-            int frac100 = (sIdx * 100) / 6;
-            int16_t wave = (int16_t)(((fxSin(ePhase(PHK(0.0042), RB(t * 1.3 - sIdx * 0.9))) * ((RB(0.45) * frac100) / 100)) >> FX_SHIFT));
-            int16_t sa = (int16_t)(baseA + wave);
-            int rad = 16 + (total * frac100) / 100;
-            int thick10 = std::max(15, ((100 - (frac100 * 78) / 100) * 75) / 100) + 25;
-            Gfx::g_renderer.drawTopBlackhole(ex + toInt(fxCos(sa) * rad), ey + toInt(fxSin(sa) * rad), (thick10 * 256) / 150);
-            if (Gfx::g_renderer.oamFree() < B_OAM_RESERVE) return;
+    if (!s_nyOffInit) {
+        s_nyOffInit = true;
+        for (int t = 0; t < 12; t++) {
+            s_nyOffBase[t] = RB(t * 0.7);
+            s_nyOffTotal[t] = RB(t * 1.4);
+            for (int j = 0; j < 4; j++) s_nyOffWave[t][j] = RB(t * 1.3 - (1.5 * (j + 1)) * 0.9);
         }
     }
-    (void)now;
-    (void)e;
+    const bool hit = e.hitFlashMs > 0;
+    const int frame = (int)((s_eTimeMs / Gfx::NyarArt::FRAME_MS) % Gfx::NyarArt::FRAMES);
+    Gfx::g_renderer.drawTopNyarBody(ex, ey, frame, hit);
+
+    // Piercing slit eyes (they dim periodically) and the forehead fissure eye
+    const int hx = ex + Gfx::NyarArt::HEAD_DX[frame], hy = ey - 28 + Gfx::NyarArt::HEAD_DY[frame];
+    const int eyeScale = fxSin(ePhase(PHK(0.006))) > -2867 ? 150 : 80; // sin > -0.7: glow 0.95, else 0.35
+    bDot(hx - 4, hy - 4, 0xff8c1a, eyeScale, 9500);
+    bDot(hx + 3, hy - 4, 0xff8c1a, eyeScale, 9500);
+    bDot(hx, hy - 8, 0xff47b6, 110, 9500);
+    // Searing heart: pulsing glow (heartPulse = 5.5 +- 1.4, halo radius heartPulse + 5)
+    const int pulse = (fxSin(ePhase(PHK(0.008))) * 22) >> FX_SHIFT;
+    Gfx::g_renderer.drawTopGlow(ex, ey - 2, 168 + pulse, 0xff6b1a, true);
+
+    // 12 whip-like tentacles radiating in every direction, behind the body
+    constexpr int16_t kSwayA = RB(0.22);
+    constexpr int16_t kWaveA = RB(0.45);
+    for (int t = 0; t < 12; t++) {
+        if (Gfx::g_renderer.oamFree() < B_OAM_RESERVE) return;
+        const int16_t baseA = (int16_t)((BRAD_FULL * t) / 12 + ((fxSin(ePhase(PHK(0.0011), s_nyOffBase[t])) * kSwayA) >> FX_SHIFT));
+        const int total = 44 + ((fxSin(ePhase(PHK(0.0026), s_nyOffTotal[t])) * 12) >> FX_SHIFT);
+        for (int j = 0; j < 4; j++) {
+            const int frac100 = 25 * (j + 1);
+            const int16_t wave = (int16_t)(((fxSin(ePhase(PHK(0.0042), s_nyOffWave[t][j])) * ((kWaveA * frac100) / 100)) >> FX_SHIFT));
+            const int16_t sa = (int16_t)(baseA + wave);
+            const int rad = 16 + (total * frac100) / 100;
+            const int thick10 = std::max(15, ((100 - (frac100 * 78) / 100) * 75) / 100); // line width x10
+            const int scale = ((thick10 + 25) * 8) / 5; // halo radius (thick + 2.5) / 2 of an 8 px radius blob
+            Gfx::g_renderer.drawTopNyarBlob(ex + toInt(fxCos(sa) * rad), ey + toInt(fxSin(sa) * rad), 0, scale, hit);
+        }
+    }
 }
 
 static void bossDrawEntity(const RoomData& r, const EnemySpawn& e, int ex, int ey) {
@@ -1216,6 +1253,11 @@ static void bossDrawEntity(const RoomData& r, const EnemySpawn& e, int ex, int e
             Gfx::g_renderer.drawTopEnvRot(ox - e.x + ex, oy - e.y + ey, shieldSpr, (int16_t)(oa + BRAD_QUARTER));
         }
     }
+    if (bi == 6) {
+        bossDrawNyarBody(e, ex, ey);
+        (void)r;
+        return;
+    }
     bool flash = e.hitFlashMs > 0;
     uint32_t tint = 0;
     if (!flash) {
@@ -1225,8 +1267,7 @@ static void bossDrawEntity(const RoomData& r, const EnemySpawn& e, int ex, int e
     }
     int frame = (int)((s_eTimeMs / 280u) & 1u);
     int spr = Assets::findBossSprite(bd->spriteKey);
-    Gfx::g_renderer.drawTopBossFx(ex, ey, spr, frame, false, flash, tint, bi == 6 ? 512 : 256);
-    if (bi == 6) bossDrawNyarBody(e, ex, ey);
+    Gfx::g_renderer.drawTopBossFx(ex, ey, spr, frame, false, flash, tint, 256);
     (void)r;
 }
 
@@ -1269,17 +1310,21 @@ static void bossDrawEffects(const RoomData& r, int camX, int camY) {
     if (boss && bi == 6) {
         int bx = boss->x - camX, by = boss->y - camY;
         if (s.armState != BArm::idle && s.armLenQ8 > 0) {
+            // Curving grabbing tentacle-arm: violet-haloed black segments with an orange grasping tip
             int len = s.armLenQ8 >> 8;
             int16_t perp = (int16_t)(s.armAng + BRAD_QUARTER);
-            for (int sIdx = 6; sIdx >= 1; sIdx--) {
-                int frac100 = (sIdx * 100) / 6;
+            int tipX = bx, tipY = by;
+            for (int sIdx = 1; sIdx <= 8; sIdx++) {
+                int frac100 = (sIdx * 100) / 8;
                 int curve = (fxSin(ePhase(PHK(0.01), (int32_t)((BRAD_HALF * frac100) / 100))) * 10 * (100 - (frac100 * 40) / 100)) / 100 >> FX_SHIFT;
                 int ax = bx + toInt(fxCos(s.armAng) * ((len * frac100) / 100)) + toInt(fxCos(perp) * curve);
                 int ay = by + toInt(fxSin(s.armAng) * ((len * frac100) / 100)) + toInt(fxSin(perp) * curve);
-                int thick = std::max(4, ((100 - frac100 / 2) * 11) / 100) + 3;
-                if (sIdx == 6) Gfx::g_renderer.drawTopLaserFlare(ax, ay);
-                Gfx::g_renderer.drawTopBlackhole(ax, ay, (thick * 256) / 15);
+                int thick10 = std::max(40, ((100 - frac100 / 2) * 110) / 100);
+                Gfx::g_renderer.drawTopNyarBlob(ax, ay, 1, (thick10 * 16) / 10 + 48, false, 9100);
+                tipX = ax;
+                tipY = ay;
             }
+            Gfx::g_renderer.drawTopNyarBlob(tipX, tipY, 2, 208, false, 9150);
         }
         if (s.beamState == BBeam::telegraph) {
             int16_t a = (int16_t)(s.beamAngQ8 >> 8);
@@ -1296,21 +1341,25 @@ static void bossDrawEffects(const RoomData& r, int camX, int camY) {
         int ease = 256 - (inv * inv) / 256;
         int x = ch.sx + ((ch.tx - ch.sx) * ease) / 256 - camX;
         int y = ch.sy + ((ch.ty - ch.sy) * ease) / 256 - camY;
-        Gfx::g_renderer.drawTopBlackhole(x, y, 190 - (ease * 50) / 256);
+        // Torn-off chunk: black orb with a violet outline shrinking to 0.7 while it flies out
+        Gfx::g_renderer.drawTopNyarBlob(x, y, 1, 240 - (ease * 72) / 256, false, 10000);
     }
     for (const auto& rd : s.rain) {
         if (!rd.active) continue;
         int u = (rd.t * 256) / 360;
         int dy = 54 - (54 * ((u * u) / 256)) / 256;
+        // Landing shadow (Phaser: 10x4 black ellipse at 0.7 alpha)
+        Gfx::g_renderer.drawTopNyarBlob(rd.x - camX, rd.y + 4 - camY, 3, 160, false, 5000, true, 64);
         InventoryItem tmp = createItemInstance(rd.id);
         const char* key = tmp.iconKey ? tmp.iconKey : "item_shard";
         Gfx::g_renderer.drawTopItem(rd.x - camX, rd.y - dy - camY, Assets::findItemIcon(key));
     }
     if (s.summoning) {
+        // Summoning circle: violet outer ring, orange inner ring and six orbiting orange sparks
         int cx = (r.widthTiles * TILE_SIZE) / 2 - camX, cy = (r.heightTiles * TILE_SIZE) / 2 - camY;
         int t256 = std::min(256, (s.summonMs * 256) / 1400);
-        bRing(cx, cy, (42 * t256) >> 8, 10, 0x7e22ce);
-        bRing(cx, cy, (26 * (256 - (t256 * 35) / 100)) >> 8, 6, 0xff8c1a);
+        bRing(cx, cy, (42 * t256) >> 8, 20, 0x7e22ce);
+        bRing(cx, cy, (26 * (256 - (t256 * 35) / 100)) >> 8, 12, 0xff8c1a);
         int16_t rot = (int16_t)((t256 * (BRAD_FULL * 3 / 2)) >> 8);
         bRing(cx, cy, (34 * t256) >> 8, 6, 0xff8c1a, rot);
     }

@@ -4,6 +4,7 @@
 #include "splash.h"
 #include "sprites_all.h"
 #include "sprites_bosses.h"
+#include "nyar_art.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -318,6 +319,7 @@ void Renderer::init() {
     VRAM_F_EXT_SPR_PALETTE[2][23] = RGB15(31, 31, 31); // Ice highlight
     VRAM_F_EXT_SPR_PALETTE[2][24] = RGB15(13, 30, 31); // Ward ring rim (0x6ef3ff)
     VRAM_F_EXT_SPR_PALETTE[2][25] = RGB15(3, 7, 7);    // Ward ring fill (0x6ef3ff x0.24 for the 50% blend)
+    for (int i = 0; i < Gfx::NyarArt::PAL_COUNT; i++) VRAM_F_EXT_SPR_PALETTE[2][Gfx::NyarArt::PAL_BASE + i] = Gfx::NyarArt::PAL[i]; // Nyarlathotep art
     VRAM_F_EXT_SPR_PALETTE[3][0] = 0;
     VRAM_F_EXT_SPR_PALETTE[5][0] = 0;
     VRAM_F_EXT_SPR_PALETTE[6][0] = 0;

@@ -714,7 +714,7 @@ static void updatePlayerStatusEffects(int dt) {
         s_statusTickMs = 0;
         if (hasStatus(s_player, StatusId::burning)) {
             spawnPlayerBurnParticles(px, py, 2);
-            damagePlayer(1);
+            damagePlayer(1, true);
         }
         if (hasStatus(s_player, StatusId::poisoned)) damagePlayer(1);
         if (hasStatus(s_player, StatusId::warmth)) healPlayer(1);

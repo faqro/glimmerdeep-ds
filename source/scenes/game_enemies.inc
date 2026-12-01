@@ -230,6 +230,8 @@ static void killEnemy(RoomData& r, EnemySpawn& e) {
     e.alive = false;
     e.hp = 0;
     s_player.kills++;
+    Ach::unlock(Ach::FIRST_BLOOD);
+    if (e.isBoss) Ach::unlock(Ach::BOSS_SLAYER);
     spawnBurst(ex, ey, 0xffe066, 10);
 
     if (e.isBoss) {
@@ -263,6 +265,7 @@ static void killEnemy(RoomData& r, EnemySpawn& e) {
 
 static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng, bool melee) {
     if (!e.alive) return;
+    s_runHurtEnemy = true;
     if (melee) {
         if (e.bubbledMs > 0) enemyPopBubble(e);
         if (e.frozenMs > 0) {

@@ -10,12 +10,35 @@
 
 namespace {
 
-constexpr int BTN_TX = 9, BTN_TY = 12, BTN_W = 14;
+constexpr int BTN_TX = 9, BTN_W = 14;
+constexpr int ENTER_TY = 8, MENU_TY = 12;
 int s_glowMs = 0;
+int s_focus = 0;        // 0 = ENTER RUN, 1 = MAIN MENU
+bool s_canEnter = false; // defeat without cheats
+bool s_entered = false;
 
 void goMenu() {
     g_audio.playSfx(SfxId::pickup);
     g_scenes.start(SceneId::menu);
+}
+
+void drawButtons() {
+    Gfx::g_renderer.clearSubUi();
+    if (s_canEnter) SceneUi::drawButton(BTN_TX, ENTER_TY, BTN_W, s_entered ? "RUN ENTERED" : "ENTER RUN", s_focus == 0 && !s_entered);
+    SceneUi::drawButton(BTN_TX, MENU_TY, BTN_W, "MAIN MENU", s_focus == 1);
+}
+
+void enterRun() {
+    if (!s_canEnter || s_entered) return;
+    s_entered = true;
+    s_focus = 1;
+    int rank = g_scenes.enterLastRunOnAllRuns();
+    g_audio.playSfx(rank >= 0 ? SfxId::unlock : SfxId::hit);
+    char buf[40];
+    if (rank >= 0) std::snprintf(buf, sizeof(buf), "ENTERED ON ALL RUNS: #%d", rank + 1);
+    else std::snprintf(buf, sizeof(buf), "NOT ENOUGH TO PLACE ON ALL RUNS");
+    Gfx::drawTextCentered(false, 19, buf, rank >= 0 ? Gfx::COL_MINT : Gfx::COL_PURPLE);
+    drawButtons();
 }
 
 } // namespace
@@ -28,6 +51,9 @@ void gameoverSceneEnter() {
     s_glowMs = 0;
 
     const auto& r = g_scenes.lastResult();
+    s_canEnter = !r.victory && !g_scenes.runUsedCheats();
+    s_entered = false;
+    s_focus = s_canEnter ? 0 : 1;
     Gfx::clearText(false);
     Gfx::clearText(true);
     Gfx::g_renderer.clearRoomMap();
@@ -42,15 +68,28 @@ void gameoverSceneEnter() {
     Gfx::drawTextCentered(false, 13, buf, Gfx::COL_SKY);
     std::snprintf(buf, sizeof(buf), "Foes Banished: %lu", (unsigned long)r.kills);
     Gfx::drawTextCentered(false, 15, buf, Gfx::COL_YELLOW);
+    if (s_canEnter) {
+        std::snprintf(buf, sizeof(buf), "Floors Cleared: %d  Rooms: %d", r.levelsCompleted, r.roomsCompleted);
+        Gfx::drawTextCentered(false, 17, buf, Gfx::COL_MINT);
+    }
 
-    // Controller-style focus: the single MAIN MENU button is always highlighted
-    SceneUi::drawButton(BTN_TX, BTN_TY, BTN_W, "MAIN MENU", true);
+    drawButtons();
 }
 
 void gameoverSceneUpdate() {
     s_glowMs = (s_glowMs + 17) % 3600;
-    if (g_input.interactDown() || g_input.attackDown() || SceneUi::touchInTiles(BTN_TX, BTN_TY, BTN_W, 3)) {
+    if (s_canEnter && !s_entered && (g_input.down & (KEY_UP | KEY_DOWN))) {
+        s_focus ^= 1;
+        g_audio.playSfx(SfxId::swing);
+        drawButtons();
+    }
+    if (s_canEnter && !s_entered && SceneUi::touchInTiles(BTN_TX, ENTER_TY, BTN_W, 3)) {
+        enterRun();
+    } else if (SceneUi::touchInTiles(BTN_TX, MENU_TY, BTN_W, 3) || g_input.attackDown() ||
+               (g_input.interactDown() && s_focus == 1)) {
         goMenu();
+    } else if (g_input.interactDown() && s_focus == 0) {
+        enterRun();
     }
 }
 

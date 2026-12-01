@@ -3,6 +3,7 @@
 #include "../core/input.hpp"
 #include "../core/audio.hpp"
 #include "../core/save.hpp"
+#include "../game/achievements.hpp"
 #include "../core/rng.hpp"
 #include "../gfx/font.hpp"
 #include "../gfx/renderer.hpp"
@@ -11,6 +12,7 @@
 #include <nds.h>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 
 SceneManager g_scenes;
 
@@ -26,6 +28,7 @@ void SceneManager::start(SceneId id) {
         case SceneId::settings:    SceneUi::setSplash(false); settingsSceneEnter(); break;
         case SceneId::gameover:    SceneUi::setSplash(false); gameoverSceneEnter(); break;
         case SceneId::credits:     creditsSceneEnter(); break;
+        case SceneId::achievements: SceneUi::setSplash(false); achievementsSceneEnter(); break;
         default: break;
     }
 }
@@ -39,10 +42,22 @@ void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturn
     gameSceneEnter(tutorial, seed);
 }
 
+int SceneManager::enterLastRunOnAllRuns() {
+    if (runUsedCheats_) return -1;
+    RunEntry e;
+    e.levels = (uint8_t)lastResult_.levelsCompleted;
+    e.rooms = (uint16_t)std::min(lastResult_.roomsCompleted, 65535);
+    e.kills = (uint16_t)std::min<uint32_t>(lastResult_.kills, 65535);
+    e.easy = difficulty_ == Difficulty::easy ? 1 : 0;
+    return g_save.addAllRunsEntry(e);
+}
+
 void SceneManager::finishRun(const RunResult& res) {
     lastResult_ = res;
     g_save.journal().runsAttempted++;
     if (res.victory && !runUsedCheats_) {
+        // Victories are entered on the All Runs board automatically; defeats are entered from the game-over screen
+        enterLastRunOnAllRuns();
         if (difficulty_ == Difficulty::easy) {
             g_save.runsCompletedEasy()++;
             g_save.addLeaderboardEntry(BoardDifficulty::easy, res.elapsedMs, res.kills);
@@ -80,6 +95,7 @@ void SceneManager::update() {
         case SceneId::settings:    settingsSceneUpdate(); break;
         case SceneId::gameover:    gameoverSceneUpdate(); break;
         case SceneId::credits:     creditsSceneUpdate(); break;
+        case SceneId::achievements: achievementsSceneUpdate(); break;
     }
 }
 
@@ -92,17 +108,18 @@ void SceneManager::render() {
         case SceneId::settings:    settingsSceneRender(); break;
         case SceneId::gameover:    gameoverSceneRender(); break;
         case SceneId::credits:     creditsSceneRender(); break;
+        case SceneId::achievements: achievementsSceneRender(); break;
     }
 }
 
 // ---- MenuScene ----
 namespace {
 
-constexpr int MENU_BTN_COUNT = 4;
-const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "JOURNAL", "LEADERBOARD", "SETTINGS" };
-constexpr const char* GAME_VERSION = "v1.8.1";
+constexpr int MENU_BTN_COUNT = 5;
+const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
+constexpr const char* GAME_VERSION = "v1.8.2";
 
-constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 5, BTN_STEP = 4;
+constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 4, BTN_STEP = 3;
 
 int s_menuFocus = 0;
 bool s_difficultyPrompt = false;
@@ -159,8 +176,9 @@ void activateMenu(int idx) {
             redrawMenuSub();
             break;
         case 1: g_scenes.start(SceneId::journal); break;
-        case 2: g_scenes.start(SceneId::leaderboard); break;
-        case 3: g_scenes.start(SceneId::settings); break;
+        case 2: g_scenes.start(SceneId::achievements); break;
+        case 3: g_scenes.start(SceneId::leaderboard); break;
+        case 4: g_scenes.start(SceneId::settings); break;
     }
 }
 
@@ -214,6 +232,17 @@ void menuSceneEnter() {
     std::srand((unsigned)std::time(nullptr));
     initFireflies();
     Gfx::clearText(false);
+    // Achievements earned at the end of the last run (victory/defeat skip the in-game toast)
+    Ach::Id achId;
+    if (Ach::popPending(achId)) {
+        int more = 0;
+        Ach::Id dropped;
+        while (Ach::popPending(dropped)) more++;
+        char buf[48];
+        if (more > 0) std::snprintf(buf, sizeof(buf), "Achievement: %s (+%d)", Ach::DEFS[achId].name, more);
+        else std::snprintf(buf, sizeof(buf), "Achievement: %s", Ach::DEFS[achId].name);
+        Gfx::drawTextCentered(false, 21, buf, Gfx::COL_YELLOW);
+    }
     redrawMenuSub();
 }
 

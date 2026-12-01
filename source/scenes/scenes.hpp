@@ -8,7 +8,8 @@ enum class SceneId : uint8_t {
     leaderboard,
     settings,
     gameover,
-    credits
+    credits,
+    achievements
 };
 
 struct RunResult {
@@ -17,6 +18,8 @@ struct RunResult {
     uint32_t kills = 0;
     uint32_t elapsedMs = 0;
     int shards = 0;
+    int levelsCompleted = 0; // floors fully completed (7 on victory)
+    int roomsCompleted = 0;  // rooms visited and cleared across the whole run
 };
 
 // Easy: every hit on the player deals half damage (down to quarter hearts); healing is unchanged.
@@ -39,6 +42,8 @@ public:
     bool tutorialReturnToMenu() const { return tutorialReturnToMenu_; }
     // True when the current run started with any cheat enabled (never recorded on the leaderboard / best time)
     bool runUsedCheats() const { return runUsedCheats_; }
+    // Records the last (lost) run on the All Runs board; returns its 0-based rank or -1 if it didn't place. Does nothing if cheats were used.
+    int enterLastRunOnAllRuns();
     // Chosen on the PLAY prompt; stays in effect for the tutorial and the run that follows it
     Difficulty difficulty() const { return difficulty_; }
     void setDifficulty(Difficulty d) { difficulty_ = d; }
@@ -81,3 +86,7 @@ void gameoverSceneRender();
 void creditsSceneEnter();
 void creditsSceneUpdate();
 void creditsSceneRender();
+
+void achievementsSceneEnter();
+void achievementsSceneUpdate();
+void achievementsSceneRender();

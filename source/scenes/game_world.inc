@@ -245,6 +245,7 @@ static void worldBuyShopItem(int idx) {
     if (item.empty()) return;
     s_player.shards = (int16_t)(s_player.shards - entry.price);
     entry.sold = true;
+    s_runBought = true;
     g_save.discoverItem(entry.itemId);
     SlotAddResult res = addItemToSlots(s_player, item);
     if (res.replaced) {
@@ -352,7 +353,7 @@ static void checkBlockPuzzleSolved(RoomData& r) {
 }
 
 static void updatePuzzleBlocks(RoomData& r) {
-    if (r.type != RoomType::puzzle || r.puzzleKind != PuzzleKind::block_push || r.puzzleSolved || s_blockPushCooldownMs > 0) return;
+    if ((r.type != RoomType::puzzle && r.type != RoomType::secret) || r.puzzleKind != PuzzleKind::block_push || r.puzzleSolved || s_blockPushCooldownMs > 0) return;
     PuzzleLayout& p = r.puzzle;
     int moveX = g_input.moveX(), moveY = g_input.moveY();
     if (moveX == 0 && moveY == 0) return;
@@ -794,6 +795,8 @@ static void worldUpdate(int dt) {
         WorldSpike& s = s_wSpikes[i];
         bool onGrate = s_player.dodgeMs <= 0 && iDistSq(px - s.x, py - s.y) < 10 * 10;
         auto stab = [&](int pinMs) {
+            if (hasStatus(s_player, StatusId::giant)) return;
+            Ach::recordSpikeStab();
             s_spikePinnedMs = std::max(s_spikePinnedMs, pinMs);
             s_player.dodgeMs = 0;
             damagePlayer(1);

@@ -91,6 +91,7 @@ These scripts read the Phaser project, which they expect at `C:/Users/faraa/OneD
 ```sh
 node tools/export_data.mjs       # source/data/*.hpp from the Phaser data files
 node tools/export_assets.mjs     # gfx/*.png, gfx/*.grit and source/gfx/asset_ids.hpp (runs PixelArtGenerator)
+node tools/export_nyar_art.mjs   # source/gfx/nyar_art.hpp: Nyarlathotep's baked body frames and tentacle blobs
 ./tools/convert_audio.ps1        # audio/*.wav, nitrofs/bgm/*.wav, tone samples (PowerShell)
 ```
 

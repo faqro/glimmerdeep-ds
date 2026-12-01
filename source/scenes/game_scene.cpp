@@ -14,6 +14,8 @@
 #include "../game/items.hpp"
 #include "game_hud.hpp"
 #include "../game/puzzles.hpp"
+#include "../game/achievements.hpp"
+#include "../gfx/nyar_art.hpp"
 #include "../game/room_layout.hpp"
 #include "../gfx/font.hpp"
 #include "../gfx/renderer.hpp"
@@ -215,7 +217,35 @@ static uint32_t s_totalShards = 0;
 static uint32_t s_runStartFrame = 0;
 static int s_camXQ8 = 0, s_camYQ8 = 0, s_camRoomKey = -1;
 static bool s_runEnding = false;
+static int s_roomsCompletedPrior = 0; // rooms completed on earlier floors of this run
+// Per-run achievement flags (Ach::FRUGAL / PACIFIST / NO_HEAL / SOLO_FULL_CLEAR)
+static bool s_runBought = false, s_runHurtEnemy = false, s_runHealed = false, s_runSkippedRoom = false;
 
+// Every room on the floor visited and cleared (puzzle/secret rooms solved too)
+static bool isFloorFullyCompleted(const FloorData& f) {
+    for (int y = 0; y < GRID_SIZE; y++) {
+        for (int x = 0; x < GRID_SIZE; x++) {
+            const RoomData& r = f.rooms[y][x];
+            if (!r.exists) continue;
+            if (!r.visited || !r.cleared) return false;
+            if ((r.type == RoomType::puzzle || r.type == RoomType::secret) && !r.puzzleSolved) return false;
+        }
+    }
+    return true;
+}
+// Rooms visited and cleared (puzzle/secret rooms also need to be solved); the start room doesn't count
+static int countCompletedRooms(const FloorData& f) {
+    int n = 0;
+    for (int y = 0; y < GRID_SIZE; y++) {
+        for (int x = 0; x < GRID_SIZE; x++) {
+            const RoomData& r = f.rooms[y][x];
+            if (!r.exists || r.type == RoomType::start || !r.visited || !r.cleared) continue;
+            if ((r.type == RoomType::puzzle || r.type == RoomType::secret) && !r.puzzleSolved) continue;
+            n++;
+        }
+    }
+    return n;
+}
 static RoomData& curRoom() { return s_floor.rooms[s_player.gy][s_player.gx]; }
 static void enemyInitRuntime(EnemySpawn& e, int idx);
 
@@ -280,7 +310,9 @@ static void spawnSlimeSplatter(int x, int y, bool fromEnemy) {
 static void showFloorToast();
 
 // Healing is always in half-hearts (Heartdew = 4 = two full hearts) on every difficulty; overshooting the maximum also refills a missing quarter.
+static bool playerAtFullHp() { return s_player.hp >= s_player.maxHp && s_player.hpQuarter == 0; }
 static void healHp(int halfHearts) {
+    if (halfHearts > 0 && !playerAtFullHp()) s_runHealed = true;
     const int target = s_player.hp + halfHearts;
     if (target > s_player.maxHp) {
         s_player.hp = s_player.maxHp;
@@ -289,8 +321,11 @@ static void healHp(int halfHearts) {
         s_player.hp = (int16_t)target;
     }
 }
-static bool playerAtFullHp() { return s_player.hp >= s_player.maxHp && s_player.hpQuarter == 0; }
-static void setFullHp() { s_player.hp = s_player.maxHp; s_player.hpQuarter = 0; }
+static void setFullHp() {
+    if (!playerAtFullHp()) s_runHealed = true;
+    s_player.hp = s_player.maxHp;
+    s_player.hpQuarter = 0;
+}
 
 static void showToast(const char* msg, Gfx::TextColor col = Gfx::COL_MINT) {
     std::snprintf(s_toast, sizeof(s_toast), "%.95s", msg);
@@ -748,6 +783,16 @@ static void advanceFloor() {
         return;
     } else if (s_floor.levelIndex + 1 >= (int)Data::BIOMES.size()) {
         RunResult res{ true, 7, s_player.kills, s_player.runElapsedMs, (int)s_totalShards };
+        res.levelsCompleted = 7;
+        res.roomsCompleted = s_roomsCompletedPrior + countCompletedRooms(s_floor);
+        if (!isFloorFullyCompleted(s_floor)) s_runSkippedRoom = true;
+        Ach::unlock(Ach::EVERHEART_RESTORED);
+        Ach::unlock(Ach::SOLO_CHAMPION);
+        if (s_player.runElapsedMs < 1800000u) Ach::unlock(Ach::SPEEDRUNNER);
+        if (!s_runBought) Ach::unlock(Ach::FRUGAL);
+        if (!s_runHurtEnemy) Ach::unlock(Ach::PACIFIST);
+        if (!s_runHealed) Ach::unlock(Ach::NO_HEAL);
+        if (!s_runSkippedRoom) Ach::unlock(Ach::SOLO_FULL_CLEAR);
         if (s_runEnding) return;
         s_runEnding = true;
         g_audio.stopAllGameplayLoops();
@@ -755,6 +800,10 @@ static void advanceFloor() {
         return;
     } else {
         int nextLvl = s_floor.levelIndex + 1;
+        s_roomsCompletedPrior += countCompletedRooms(s_floor);
+        if (!isFloorFullyCompleted(s_floor)) s_runSkippedRoom = true;
+        if (nextLvl >= 2) Ach::unlock(Ach::FLOOR_3);
+        if (nextLvl >= 5) Ach::unlock(Ach::FLOOR_6);
         // Daily runs chain the daily seeds like Phaser; random-seed runs derive each floor from their own seed
         uint32_t nextSeed = s_dailyRun ? getDailySeed(nextLvl) : deriveSeed(s_floor.seed, nextLvl + 1, 99);
         generateFloor(s_floor, nextLvl, nextSeed);
@@ -883,13 +932,18 @@ static void onPlayerZeroHp() {
     s_runEnding = true;
     g_audio.stopAllGameplayLoops();
     RunResult res{ false, s_floor.levelIndex + 1, s_player.kills, s_player.runElapsedMs, (int)s_totalShards };
+    res.levelsCompleted = s_floor.levelIndex;
+    res.roomsCompleted = s_roomsCompletedPrior + countCompletedRooms(s_floor);
+    Ach::recordDeath();
     g_scenes.finishRun(res);
 }
 
-static void damagePlayer(int dmg) {
+// fromBurn: the damage tick of a burn that started before the Titan Shroom; everything else is ignored while giant
+static void damagePlayer(int dmg, bool fromBurn = false) {
     auto cm = g_save.settings().cheatMode;
     if (cm == CheatMode::immortal || cm == CheatMode::immortal_tester) return;
     if (s_player.invulnMs > 0 || s_player.dodgeMs > 0 || s_runEnding) return;
+    if (hasStatus(s_player, StatusId::giant) && !fromBurn) return;
 
     int coreIdx = hasArtifact(s_player, "everheart_core");
     if (coreIdx >= 0) {
@@ -1245,7 +1299,7 @@ static void updatePlayerMotion(RoomData& r) {
     }
     // Pinned by a spike trap: can't move; a dodge press frees the player
     if (s_spikePinnedMs > 0) {
-        if (wantDodge && s_player.dodgeMs <= 0 && s_player.stamina >= 100) {
+        if (hasStatus(s_player, StatusId::giant) || (wantDodge && s_player.dodgeMs <= 0 && s_player.stamina >= 100)) {
             s_spikePinnedMs = 0;
         } else {
             return;
@@ -1344,6 +1398,8 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
     s_burnFxMs = 0;
     s_prevShards = 0;
     s_totalShards = 0;
+    s_roomsCompletedPrior = 0;
+    s_runBought = s_runHurtEnemy = s_runHealed = s_runSkippedRoom = false;
     s_runEnding = false;
     s_toastMs = 0;
     s_prompt[0] = '\0';
@@ -1503,8 +1559,18 @@ void gameSceneUpdate() {
 
     if (s_player.shards > s_prevShards) s_totalShards += (uint32_t)(s_player.shards - s_prevShards);
     s_prevShards = s_player.shards;
+    if (s_totalShards >= 50) Ach::unlock(Ach::HOARDER);
 
     if (s_toastMs > 0) s_toastMs -= DT_MS;
+    if (s_toastMs <= 0) {
+        Ach::Id achId;
+        if (Ach::popPending(achId)) {
+            char msg[64];
+            std::snprintf(msg, sizeof(msg), "Achievement: %s", Ach::DEFS[achId].name);
+            showToast(msg, Gfx::COL_YELLOW);
+            g_audio.playSfx(SfxId::unlock);
+        }
+    }
     if (s_shakeMs > 0) {
         s_shakeMs -= DT_MS;
         if (s_shakeMs <= 0) {

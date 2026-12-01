@@ -8,6 +8,7 @@
 namespace Game {
 
 void addStatus(PlayerState& p, StatusId id, int32_t durationMs) {
+    if (id == StatusId::burning && hasStatus(p, StatusId::giant)) return;
     auto& st = p.statuses[static_cast<int>(id)];
     st.id = id;
     st.isPositive = Data::STATUS_EFFECTS[static_cast<int>(id)].isPositive;

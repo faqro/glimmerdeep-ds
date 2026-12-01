@@ -51,12 +51,20 @@ struct LeaderboardEntry {
 
 constexpr int LEADERBOARD_MAX = 10;
 
+// "All Runs" board entry: how far a run got, win or lose
+struct RunEntry {
+    uint16_t rooms = 0;
+    uint16_t kills = 0;
+    uint8_t levels = 0;    // floors completed
+    uint8_t easy = 0;      // 1 = Easy difficulty
+};
+
 // Normal and Easy keep separate leaderboards
 enum class BoardDifficulty : uint8_t { normal = 0, easy };
 
 struct SaveData {
     uint32_t magic = 0x474C4D52; // "GLMR"
-    uint16_t version = 5;
+    uint16_t version = 7;
     GameSettings settings;
     JournalSave journal;
     // Everything below is absent from v3 saves
@@ -67,6 +75,13 @@ struct SaveData {
     LeaderboardEntry leaderboardEasy[LEADERBOARD_MAX];
     uint8_t leaderboardEasyCount = 0;
     uint16_t runsCompletedEasy = 0;
+    // Everything below is absent from v5 saves
+    RunEntry allRuns[LEADERBOARD_MAX];
+    uint8_t allRunsCount = 0;
+    // Everything below is absent from v6 saves
+    uint32_t achievements = 0; // bit per Ach::Id
+    uint16_t totalDeaths = 0;
+    uint16_t spikeStabs = 0;
     uint32_t checksum = 0;
 };
 
@@ -94,6 +109,15 @@ public:
     void addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills);
     uint16_t& runsCompletedEasy() { return data_.runsCompletedEasy; }
     uint16_t runsCompletedEasy() const { return data_.runsCompletedEasy; }
+
+    // "All Runs": furthest runs first (most floors completed, then most rooms completed). Returns the 0-based rank, or -1 if it didn't place.
+    int allRunsCount() const { return data_.allRunsCount; }
+    const RunEntry& allRunsEntry(int i) const { return data_.allRuns[i]; }
+    int addAllRunsEntry(const RunEntry& e);
+
+    uint32_t& achievements() { return data_.achievements; }
+    uint16_t& totalDeaths() { return data_.totalDeaths; }
+    uint16_t& spikeStabs() { return data_.spikeStabs; }
 
     void discoverEnemy(const char* id);
     void discoverBoss(const char* id);
