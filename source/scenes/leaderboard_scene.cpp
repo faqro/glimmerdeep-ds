@@ -63,7 +63,7 @@ void drawLeaderboard() {
     const auto& j = g_save.journal();
     char buf[40], t[16];
 
-    Gfx::drawTextCentered(false, 3, easy ? "SOLO SPEEDRUN - EASY" : "SOLO SPEEDRUN - NORMAL", Gfx::COL_MINT);
+    Gfx::drawTextCentered(false, 3, easy ? "SOLO SPEEDRUN - EASY" : "SOLO SPEEDRUN - HARD", Gfx::COL_MINT);
 
     int count = g_save.leaderboardCount(board);
     formatTime(easy ? (count ? g_save.leaderboardEntry(board, 0).elapsedMs : 0) : j.bestSoloTimeMs, t, sizeof(t));
@@ -90,7 +90,7 @@ void drawLeaderboard() {
 void drawButtons() {
     Gfx::g_renderer.clearSubUi();
     SceneUi::drawButton(TAB_EASY_TX, TAB_TY, TAB_W, "EASY", s_tab == TAB_EASY);
-    SceneUi::drawButton(TAB_NORMAL_TX, TAB_TY, TAB_W, "NORMAL", s_tab == TAB_NORMAL);
+    SceneUi::drawButton(TAB_NORMAL_TX, TAB_TY, TAB_W, "HARD", s_tab == TAB_NORMAL);
     SceneUi::drawButton(TAB_ALL_TX, TAB_TY, TAB_W, "ALL RUNS", s_tab == TAB_ALL);
     SceneUi::drawButton(BTN_TX, BTN_TY, BTN_W, "BACK", false);
 }

@@ -144,15 +144,15 @@ namespace {
 
 constexpr int MENU_BTN_COUNT = 5;
 const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
-constexpr const char* GAME_VERSION = "v1.8.2";
+constexpr const char* GAME_VERSION = "v1.8.3";
 
 constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 4, BTN_STEP = 3;
 
 int s_menuFocus = 0;
 bool s_difficultyPrompt = false;
-int s_diffFocus = 1; // 0 = EASY, 1 = NORMAL, 2 = BACK
+int s_diffFocus = 1; // 0 = EASY, 1 = HARD, 2 = BACK
 constexpr int DIFF_BTN_TX = 6, DIFF_BTN_W = 20, DIFF_BTN_TY0 = 8, DIFF_BTN_STEP = 4;
-const char* const DIFF_LABELS[3] = { "EASY", "NORMAL", "BACK" };
+const char* const DIFF_LABELS[3] = { "EASY", "HARD", "BACK" };
 
 // Phaser menu runs in 360x270, the DS top screen is 256x192 (x0.711)
 constexpr int FIREFLY_COUNT = 20;

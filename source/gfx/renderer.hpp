@@ -189,7 +189,8 @@ private:
     uint16_t* vramBig_ = nullptr;
     static constexpr int PART_SLOTS = 12;
     uint16_t* vramPart_ = nullptr;
-    uint16_t* vramNyarBody_ = nullptr;
+    uint16_t* vramNyarBody_[2] = {nullptr, nullptr}; // two 4 KB slots; the current animation frame is streamed in on demand
+    int nyarBodyFrame_[2] = {-1, -1};
     uint16_t* vramNyarBlob_ = nullptr;
     uint32_t partKey_[PART_SLOTS] = {};
     uint32_t partLastUse_[PART_SLOTS] = {};

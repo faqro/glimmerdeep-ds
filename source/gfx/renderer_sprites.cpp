@@ -16,14 +16,26 @@ namespace {
 constexpr int TINT_FIRST = 7;
 constexpr int TINT_SLOTS = 5;
 constexpr uint32_t BOSS_FLASH_OFF = 0x1C000; // 2 white boss frames (2 x 2048 B)
-constexpr uint32_t NYAR_BODY_OFF = 0x16000;  // Nyarlathotep baked body: 6 frames x 4 quadrants x 1024 B (fills 0x16000..0x1C000, right after the boss bitmaps)
-constexpr uint32_t NYAR_BLOB_OFF = 0x1F800;  // 4 round blobs x 256 B (after the particle cells)
+// Nyarlathotep's baked body is 6 frames x 4 quadrants x 1024 B, too big to keep resident: the procedural cells (352..423, 0x16000..0x1A800)
+// and the other regions below leave no room. Two 4 KB slots hold the current and previous frame; they alternate by frame parity.
+constexpr uint32_t NYAR_SLOT_OFF[2] = { 0x1A800, 0xCF00 }; // free tail of the procedural cells; atlas BIG cells 207..222 (dead once recomposed into BIG_OFF)
+constexpr uint32_t NYAR_BLOB_OFF = 0x1B800;  // 4 round blobs x 256 B (after slot 0)
 constexpr uint32_t BIG_OFF = 0x1D000;        // recomposed 32x32 env sprites (1024 B each)
 constexpr uint32_t PART_OFF = 0x1E000;       // particle_spark / particle_star cell copies, one per dynamic colour (2 x 12 x 256 B)
 constexpr int PART_PAL_BASE = 32;            // ext palette row 2, entries 32..43: the dynamic particle colours
 constexpr int RIM_CELL_BASE = 388;           // 15 procedural hazard-rim cells (edge masks 1..15), see Renderer::init
 
 inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// Nyarlathotep art: pixel value v (1..PAL_COUNT) -> ext palette row 2 entry PAL_BASE + v - 1; VRAM only accepts 16-bit writes
+void loadNyar(uint16_t* dst, const uint8_t* src, int n) {
+    constexpr int base = NyarArt::PAL_BASE - 1;
+    for (int i = 0; i < n; i += 2) {
+        const unsigned lo = src[i] ? (unsigned)(src[i] + base) : 0u;
+        const unsigned hi = src[i + 1] ? (unsigned)(src[i + 1] + base) : 0u;
+        dst[i >> 1] = (uint16_t)(lo | (hi << 8));
+    }
+}
 } // namespace
 
 void Renderer::initSpriteVram() {
@@ -65,17 +77,11 @@ void Renderer::initSpriteVram() {
 
     // Nyarlathotep's baked art: pixel value v (1..PAL_COUNT) -> ext palette row 2 entry PAL_BASE + v - 1 (written in Renderer::init). VRAM only
     // accepts 16-bit writes, so two pixels are packed per store.
-    vramNyarBody_ = (uint16_t*)((uint8_t*)SPRITE_GFX + NYAR_BODY_OFF);
+    for (int i = 0; i < 2; i++) {
+        vramNyarBody_[i] = (uint16_t*)((uint8_t*)SPRITE_GFX + NYAR_SLOT_OFF[i]);
+        nyarBodyFrame_[i] = -1;
+    }
     vramNyarBlob_ = (uint16_t*)((uint8_t*)SPRITE_GFX + NYAR_BLOB_OFF);
-    auto loadNyar = [](uint16_t* dst, const uint8_t* src, int n) {
-        constexpr int base = NyarArt::PAL_BASE - 1;
-        for (int i = 0; i < n; i += 2) {
-            const unsigned lo = src[i] ? (unsigned)(src[i] + base) : 0u;
-            const unsigned hi = src[i + 1] ? (unsigned)(src[i + 1] + base) : 0u;
-            dst[i >> 1] = (uint16_t)(lo | (hi << 8));
-        }
-    };
-    loadNyar(vramNyarBody_, NyarArt::BODY, (int)sizeof(NyarArt::BODY));
     loadNyar(vramNyarBlob_, NyarArt::BLOB, (int)sizeof(NyarArt::BLOB));
 
     // Hazard crust rim cells: 1px edge lines drawn in the palette's pure white so the tint cache can colour them
@@ -454,7 +460,13 @@ void Renderer::drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX,
 void Renderer::drawTopNyarBody(int x, int y, int frame, bool hitFlash) {
     if (oamTopIdx_ > 124) return;
     // Each frame is 4 quadrants of 1024 B (512 halfwords); a quadrant covers 64x64 world px at 2x, centred 32 px from the boss centre
-    const uint16_t* base = vramNyarBody_ + ((frame % NyarArt::FRAMES) * 4) * 512;
+    const int f = frame % NyarArt::FRAMES;
+    const int slot = f & 1;
+    if (nyarBodyFrame_[slot] != f) {
+        loadNyar(vramNyarBody_[slot], NyarArt::BODY + f * 4096, 4096);
+        nyarBodyFrame_[slot] = f;
+    }
+    const uint16_t* base = vramNyarBody_[slot];
     SpriteFx fx;
     fx.scaleX = fx.scaleY = 512;
     fx.depth = 9000;
