@@ -52,7 +52,7 @@ struct WeaponDef {
 };
 
 inline constexpr std::array<WeaponDef, 39> WEAPONS = {{
-    { "moonblade", "Moonblade", Rarity::common, "Fast slash (2 dmg)", WeaponStyle::melee_arc, 8, 12, 260, 34, 0, 0, "item_moonblade", 0x627e, 0, false },
+    { "moonblade", "Moonblade", Rarity::common, "Fast slash (2 dmg)", WeaponStyle::melee_arc, 8, 30, 260, 34, 0, 0, "item_moonblade", 0x627e, 0, false },
     { "starstring_bow", "Starstring Bow", Rarity::common, "Star arrows (3 dmg)", WeaponStyle::bow, 12, 8, 360, 280, 0, 260, "item_starstring_bow", 0x339f, 0, false },
     { "wisp_staff", "Wisp Staff", Rarity::uncommon, "Homing wisps (2 dmg)", WeaponStyle::homing_staff, 8, 10, 420, 240, 0, 145, "item_wisp_staff", 0x77f0, 0, false },
     { "ember_staff", "Ember Staff", Rarity::rare, "Fireballs (2 dmg + burn)", WeaponStyle::fireball, 8, 32, 380, 240, 0, 185, "item_ember_staff", 0x19bf, 0, false },

@@ -1093,7 +1093,7 @@ void wUpdateHeldWeapons(RoomData& r) {
             }
         } else {
             s_beamDamageTickMs = 120;
-            if (!r.secretRevealed) {
+            if (!r.secretRevealed && !r.anvilWall) {
                 int midX = W / 2, midY = H / 2;
                 int ex = s_beamEndX, ey = s_beamEndY;
                 bool hitSecret = (r.secretN && std::abs(ex - midX) <= 12 && ey <= 20 && ey < 44) ||

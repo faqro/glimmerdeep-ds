@@ -37,7 +37,7 @@ static void setupTextPalettes(uint16_t* pal) {
         RGB15(31, 31, 31), // 9: white
         RGB15(31, 28, 12), // 10: gold 0xffe066
         RGB15(13, 11, 22), // 11: visited room 0x6c5bb3 (overridden by status badge colors on the top screen)
-        RGB15(31, 11, 17), // 12
+        RGB15(19, 20, 21), // 12: anvil room 0x9ca3af on the sub-screen maps (the top screen overrides 12..14 for status badges)
         RGB15(31, 11, 17), // 13
         RGB15(31, 11, 17), // 14
         RGB15(31, 11, 17), // 15 (boss bar accent on the top screen)
@@ -132,7 +132,7 @@ static void buildExtraTiles(uint16_t* gfx) {
         putPix(cl, 7, i, 3);
         putPix(cr, 0, i, 3);
     }
-    static constexpr uint8_t FRAME_COLORS[FRAME_COLOR_COUNT] = { 11, 4, 5, 7, 8, 6, 10 };
+    static constexpr uint8_t FRAME_COLORS[FRAME_COLOR_COUNT] = { 11, 4, 5, 7, 8, 6, 10, 12 };
     for (int s = 0; s < FRAME_COLOR_COUNT; s++) {
         for (int q = 0; q < 4; q++) {
             uint16_t* t = tile(TILE_FRAME_BASE + s * 4 + q);

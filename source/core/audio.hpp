@@ -53,6 +53,7 @@ enum class SfxId : uint8_t {
     unlock,       // playUnlock
     heal,         // playHeal
     slash,        // playWeaponSlash (weaponslash.ogg); `swing` is the synth playSwing tone
+    enemy_spawn,  // playEnemySpawn (first-visit room spawn-in swell)
     COUNT
 };
 

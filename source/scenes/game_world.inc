@@ -52,7 +52,7 @@ static SeededRandom makeWorldRng() { return SeededRandom((uint32_t)(s_frame * 26
 // Env sprite indices (cached; Assets::find* are string-compare chains)
 struct WorldAssets {
     int plate, plateLit, emitter, mirrorSlash, mirrorBackslash, beamTarget, beamTargetLit, pushBlock, blockGoal, blockGoalLit,
-        resetRune, spikeIdle, spikeMid, spikeActive, lava[3], acid[3], shrine, altar, merchant, portal, spark;
+        resetRune, spikeIdle, spikeMid, spikeActive, lava[3], acid[3], shrine, altar, anvil, merchant, portal, spark;
     bool ready;
 };
 static WorldAssets s_wa = {};
@@ -80,6 +80,7 @@ static const WorldAssets& wa() {
         s_wa.acid[2] = Assets::findEnvSprite("tile_acid_2");
         s_wa.shrine = Assets::findEnvSprite("obj_shrine");
         s_wa.altar = Assets::findEnvSprite("obj_altar");
+        s_wa.anvil = Assets::findEnvSprite("obj_anvil");
         s_wa.merchant = Assets::findEnvSprite("obj_merchant");
         s_wa.portal = Assets::findEnvSprite("obj_portal");
         s_wa.spark = Assets::findProjSprite("particle_spark");
@@ -126,7 +127,7 @@ static void worldSpawnRandomItem(int x, int y) {
 }
 
 static bool worldNearClosedSecretWall(const RoomData& r, int x, int y) {
-    if (r.secretRevealed) return false;
+    if (r.secretRevealed || r.anvilWall) return false;
     return (r.secretN && y < 44) || (r.secretS && y > 132) || (r.secretW && x < 44) || (r.secretE && x > 132);
 }
 
@@ -489,6 +490,33 @@ static void triggerEventAltar(RoomData& r) {
 // ---------------------------------------------------------------------------------------------
 // Interaction (A button). Runs after the loot/chest block and before the Wandering Eye / consumable fallbacks.
 // ---------------------------------------------------------------------------------------------
+
+// Fully restores the held item's durability. The anvil can only be used once per room.
+static void worldUseAnvil(RoomData& r) {
+    if (r.anvilUsed) {
+        showToast("The anvil has already been used", Gfx::COL_GRAY);
+        return;
+    }
+    InventoryItem& item = s_player.inventory[s_player.activeSlot];
+    if (item.empty()) {
+        showToast("Hold an item to repair it", Gfx::COL_YELLOW);
+        return;
+    }
+    char msg[96];
+    if (item.uses >= item.maxUses) {
+        std::snprintf(msg, sizeof(msg), "%.40s is already in perfect shape", item.name ? item.name : "Item");
+        showToast(msg, Gfx::COL_YELLOW);
+        return;
+    }
+    item.uses = item.maxUses;
+    r.anvilUsed = true;
+    g_audio.playSfx(SfxId::unlock);
+    spawnBurst(88, 84, 0xffd275, 14);
+    std::snprintf(msg, sizeof(msg), "%.40s fully repaired!", item.name ? item.name : "Item");
+    showToast(msg, Gfx::COL_MINT);
+    redrawSubScreen();
+}
+
 static bool worldInteract() {
     RoomData& r = curRoom();
     PuzzleLayout& pz = r.puzzle;
@@ -526,6 +554,12 @@ static bool worldInteract() {
     // 5. Event Altar
     if (r.type == RoomType::event && !r.eventUsed && iDistSq(px - 88, py - 84) < 32 * 32) {
         triggerEventAltar(r);
+        return true;
+    }
+
+    // 5a. Anvil
+    if (r.type == RoomType::anvil && iDistSq(px - 88, py - 84) < 32 * 32) {
+        worldUseAnvil(r);
         return true;
     }
 
@@ -659,6 +693,10 @@ static void worldBuildPrompt(char* out, size_t cap) {
         std::snprintf(out, cap, "A: Inspect Altar");
         return;
     }
+    if (r.type == RoomType::anvil && iDistSq(px - 88, py - 84) < 32 * 32) {
+        std::snprintf(out, cap, "%s", r.anvilUsed ? "Anvil already used" : "A: Repair held item at Anvil");
+        return;
+    }
     if (r.type == RoomType::boss && r.bossDefeated &&
         iDistSq(px - worldRoomCenterX(r), py - worldRoomCenterY(r)) < 32 * 32) {
         std::snprintf(out, cap, "A: Enter Portal");
@@ -780,7 +818,7 @@ static void worldUpdate(int dt) {
         WorldHazard& h = s_wHazards[i];
         h.tickMs = (int16_t)std::max(0, h.tickMs - dt);
         bool shouldDmg = h.tickMs <= 0;
-        if (iDistSq(px - h.x, py - h.y) < 8 * 8) {
+        if (s_roomEntryGraceMs <= 0 && iDistSq(px - h.x, py - h.y) < 8 * 8) {
             addStatus(s_player, Data::StatusEffectId::burning, 3000);
             if (shouldDmg) {
                 damagePlayer(1);
@@ -793,11 +831,11 @@ static void worldUpdate(int dt) {
     if (s_spikePinnedMs > 0) s_spikePinnedMs = std::max(0, s_spikePinnedMs - dt);
     for (int i = 0; i < s_wSpikeCount; i++) {
         WorldSpike& s = s_wSpikes[i];
-        bool onGrate = s_player.dodgeMs <= 0 && iDistSq(px - s.x, py - s.y) < 10 * 10;
+        bool onGrate = s_roomEntryGraceMs <= 0 && s_player.dodgeMs <= 0 && iDistSq(px - s.x, py - s.y) < 10 * 10;
         auto stab = [&](int pinMs) {
             if (hasStatus(s_player, StatusId::giant)) return;
             Ach::recordSpikeStab();
-            s_spikePinnedMs = std::max(s_spikePinnedMs, pinMs);
+            s_spikePinnedMs = std::max(s_spikePinnedMs, std::min(pinMs, 250)); // brief hold; spikes stay out longer
             s_player.dodgeMs = 0;
             damagePlayer(1);
             worldToast("Stabbed by spikes!", 9);
@@ -991,6 +1029,9 @@ static void worldRenderNpcs(int camX, int camY) {
     } else if (r.type == RoomType::event) {
         if (r.eventUsed) Gfx::g_renderer.drawTopEnvBlend(88 - camX, 84 - camY, a.altar);
         else Gfx::g_renderer.drawTopEnv(88 - camX, 84 - camY, a.altar);
+    } else if (r.type == RoomType::anvil) {
+        if (r.anvilUsed) Gfx::g_renderer.drawTopEnvBlend(88 - camX, 84 - camY, a.anvil);
+        else Gfx::g_renderer.drawTopEnv(88 - camX, 84 - camY, a.anvil);
     }
     if (r.type == RoomType::boss && r.bossDefeated) {
         int16_t ang = (int16_t)((((s_frame * 16) % 4000) * 8192) / 1000);

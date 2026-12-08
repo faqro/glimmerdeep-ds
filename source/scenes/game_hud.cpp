@@ -74,6 +74,7 @@ int roomMapColorIdx(const RoomData& r) {
         case RoomType::healing: return 8;
         case RoomType::treasure:
         case RoomType::secret: return 6;
+        case RoomType::anvil: return 12;
         default: return -1;
     }
 }
@@ -90,7 +91,7 @@ bool adjacentToVisited(const FloorData& f, int x, int y) {
 bool roomShownOnMap(const FloorData& f, int x, int y) {
     const RoomData& r = f.rooms[y][x];
     if (!r.exists) return false;
-    if (r.type == RoomType::secret && !r.secretRevealed && !r.visited) return false;
+    if ((r.type == RoomType::secret || r.type == RoomType::anvil) && !r.secretRevealed && !r.visited) return false;
     if (!r.visited && !adjacentToVisited(f, x, y)) return false;
     return true;
 }
@@ -189,6 +190,7 @@ void drawFullMap(const View& v) {
             else if (ci == 7) slot = 3;
             else if (ci == 8) slot = 4;
             else if (ci == 6) slot = 5;
+            else if (ci == 12) slot = 7;
             if (r.gx == v.room->gx && r.gy == v.room->gy) slot = 6;
             uint16_t base = (uint16_t)(Gfx::TILE_FRAME_BASE + slot * 4);
             Gfx::setTextTile(true, tx, ty, base);

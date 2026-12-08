@@ -83,6 +83,21 @@ static bool itemPointSolid(const RoomData& r, int x, int y) {
     return false;
 }
 
+// The room's outer boundary for Blink Scroll: the 22px edge margin and the ring of border wall tiles (not interior walls, blocks or crates).
+static bool itemPointInExteriorWall(const RoomData& r, int x, int y) {
+    int roomW = r.widthTiles * TILE_SIZE, roomH = r.heightTiles * TILE_SIZE;
+    int maxX = std::max(154, roomW - 22), maxY = std::max(154, roomH - 22);
+    if (x < 22 || x > maxX || y < 22 || y > maxY) return true;
+    for (int ty = (y - 13) / TILE_SIZE; ty <= (y + 13) / TILE_SIZE; ty++) {
+        for (int tx = (x - 13) / TILE_SIZE; tx <= (x + 13) / TILE_SIZE; tx++) {
+            if (tx != 0 && ty != 0 && tx != r.widthTiles - 1 && ty != r.heightTiles - 1) continue;
+            int cx = tx * TILE_SIZE + 8, cy = ty * TILE_SIZE + 8;
+            if (std::abs(x - cx) < 13 && std::abs(y - cy) < 13 && isTileSolid(r, tx, ty)) return true;
+        }
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Loot spawning / crates
 // ---------------------------------------------------------------------------------------------
@@ -155,7 +170,7 @@ static void placeEnemy(EnemySpawn& e, int x, int y) {
 // ---------------------------------------------------------------------------------------------
 static bool isNearClosedSecretWall(int x, int y) {
     const RoomData& r = curRoom();
-    if (r.secretRevealed) return false;
+    if (r.secretRevealed || r.anvilWall) return false;
     return (r.secretN && y < 44) || (r.secretS && y > 132) || (r.secretW && x < 44) || (r.secretE && x > 132);
 }
 
@@ -355,8 +370,13 @@ static void useConsumable(int slotIdx) {
             const auto* iw = Data::findWeapon(isl.id);
             if (iw && isBladeStyle(iw->style)) { hasBlade = true; break; }
         }
+        const RoomData& curR = curRoom();
+        const bool hasClosedCrackedWall = !curR.secretRevealed && !curR.anvilWall &&
+                                          (curR.secretN || curR.secretS || curR.secretE || curR.secretW);
         const char* grantedId = "heartdew_potion";
-        if (s_player.hp <= 4) {
+        if (hasClosedCrackedWall) {
+            grantedId = "star_bomb";
+        } else if (s_player.hp <= 4) {
             grantedId = "heartdew_potion";
         } else if (!hasBlade) {
             const char* blades[40];
@@ -391,7 +411,8 @@ static void useConsumable(int slotIdx) {
         fx32 ac = fxCos(s_player.aimAngle), as = fxSin(s_player.aimAngle);
         for (int dist = 4; dist <= 68; dist += 4) {
             int cx = px + toInt(ac * dist), cy = py + toInt(as * dist);
-            if (itemPointSolid(r, cx, cy)) break;
+            if (itemPointInExteriorWall(r, cx, cy)) break;
+            if (itemPointSolid(r, cx, cy)) continue; // passes through interior walls, blocks and crates, lands only on open floor
             destX = cx; destY = cy;
         }
         itemBurst(px, py, 0xc084fc, 10);

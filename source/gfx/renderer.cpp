@@ -319,6 +319,9 @@ void Renderer::init() {
     VRAM_F_EXT_SPR_PALETTE[2][23] = RGB15(31, 31, 31); // Ice highlight
     VRAM_F_EXT_SPR_PALETTE[2][24] = RGB15(13, 30, 31); // Ward ring rim (0x6ef3ff)
     VRAM_F_EXT_SPR_PALETTE[2][25] = RGB15(3, 7, 7);    // Ward ring fill (0x6ef3ff x0.24 for the 50% blend)
+    VRAM_F_EXT_SPR_PALETTE[2][26] = RGB15(1, 0, 1);    // Spawn-in circle fill (0x05030c)
+    VRAM_F_EXT_SPR_PALETTE[2][27] = RGB15(17, 11, 30); // Spawn-in circle rim (0x8b5cf6)
+    VRAM_F_EXT_SPR_PALETTE[2][28] = RGB15(13, 11, 22); // Spawn-in circle inner ring (0x6c5bb3)
     for (int i = 0; i < Gfx::NyarArt::PAL_COUNT; i++) VRAM_F_EXT_SPR_PALETTE[2][Gfx::NyarArt::PAL_BASE + i] = Gfx::NyarArt::PAL[i]; // Nyarlathotep art
     VRAM_F_EXT_SPR_PALETTE[3][0] = 0;
     VRAM_F_EXT_SPR_PALETTE[5][0] = 0;
@@ -687,7 +690,7 @@ void Renderer::writeHwTile(int tx, int ty) {
         case RT_PILLAR: base = 56; multi = wall = true; break;
         case RT_SECRET_CRACK: base = 60; multi = wall = true; break;
         case RT_PILLAR_TALL: case RT_SECRET_CRACK_TALL: case RT_OBSTACLE: case RT_OBSTACLE_TALL:
-        case RT_BOSS_GATE: case RT_BOSS_GATE_TALL: base = rt; multi = wall = true; break;
+        case RT_BOSS_GATE: case RT_BOSS_GATE_TALL: case RT_ANVIL_DOOR: base = rt; multi = wall = true; break;
         case RT_FLOOR_DARK_VEIN: case RT_FLOOR_LIGHT_VEIN: base = rt; multi = true; break;
         case RT_DOOR_OPEN_N: case RT_DOOR_OPEN_S: case RT_DOOR_OPEN_W: case RT_DOOR_OPEN_E:
         case RT_DOOR_LOCKED_H: case RT_DOOR_LOCKED_V: base = rt; multi = true; break;

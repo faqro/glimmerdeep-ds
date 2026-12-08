@@ -77,6 +77,48 @@ inline void formatName(uint16_t v, char out[NAME_LEN + 1]) {
     if (!any) for (int i = 0; i < NAME_LEN; i++) out[i] = '-';
 }
 
+// Player-typed names: only letters, digits, spaces, underscores and dashes survive, leading/trailing spaces are clipped, and a name
+// without at least one letter or digit falls back. Writes at most cap-1 characters + NUL.
+inline void sanitizeUsername(const char* raw, char* out, size_t cap, const char* fallback = "Wanderer") {
+    if (cap == 0) return;
+    size_t n = 0;
+    bool alnum = false;
+    for (const char* p = raw; p && *p && n + 1 < cap; p++) {
+        const char c = *p;
+        const bool an = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!an && c != ' ' && c != '_' && c != '-') continue;
+        if (c == ' ' && n == 0) continue;
+        out[n++] = c;
+        if (an) alnum = true;
+    }
+    while (n > 0 && out[n - 1] == ' ') n--;
+    if (!alnum) {
+        n = 0;
+        for (const char* p = fallback; p && *p && n + 1 < cap; p++) out[n++] = *p;
+    }
+    out[n] = '\0';
+}
+
+// Applies sanitizeUsername to a packed name; the fallback "Wanderer" is cut to the NAME_LEN initials ("WAN")
+inline uint16_t sanitizeName(uint16_t v) {
+    char raw[NAME_LEN + 1];
+    char clean[NAME_LEN + 1];
+    uint8_t idx[NAME_LEN];
+    unpackName(v, idx);
+    for (int i = 0; i < NAME_LEN; i++) raw[i] = nameChar(idx[i]);
+    raw[NAME_LEN] = '\0';
+    sanitizeUsername(raw, clean, sizeof(clean));
+    for (int i = 0; i < NAME_LEN; i++) {
+        uint8_t k = 0; // anything outside the alphabet, and the padding past the end, packs as a space
+        char c = clean[i];
+        if (!c) { idx[i] = 0; for (int j = i + 1; j < NAME_LEN; j++) idx[j] = 0; break; }
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        for (int j = 1; j < NAME_ALPHABET; j++) if (nameChar(j) == c) { k = (uint8_t)j; break; }
+        idx[i] = k;
+    }
+    return packName(idx);
+}
+
 // "All Runs" board entry: how far a run got, win or lose
 struct RunEntry {
     uint16_t rooms = 0;

@@ -295,7 +295,7 @@ static bool bossTryReflect(RoomData& r, Projectile& pr) {
     int px = toInt(pr.xFx), py = toInt(pr.yFx);
     for (int i = 0; i < r.enemyCount; i++) {
         EnemySpawn& e = r.enemies[i];
-        if (!e.alive || !e.isBoss || !bossStrEq(e.defId, "crystal_guardian")) continue;
+        if (!e.alive || !e.isBoss || e.spawnInMs > 0 || !bossStrEq(e.defId, "crystal_guardian")) continue;
         int count = bossIsPhase2(e) ? 3 : 2;
         for (int k = 0; k < count; k++) {
             int ox, oy;
@@ -972,7 +972,7 @@ static void bossOnNewFloor() {
     bossLaughStop();
 }
 
-static void bossOnEnterRoom(RoomData& r) {
+static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
     s_bs = BossRt{};
     s_eRng ^= (uint32_t)(s_frame * 2654435761u) | 1u;
     if (r.type != RoomType::boss) return;
@@ -991,6 +991,7 @@ static void bossOnEnterRoom(RoomData& r) {
         return;
     }
     r.doorsLocked = true;
+    bool spawnedIn = false;
     for (int i = 0; i < r.enemyCount; i++) {
         EnemySpawn& e = r.enemies[i];
         if (!e.isBoss) continue;
@@ -1009,10 +1010,15 @@ static void bossOnEnterRoom(RoomData& r) {
         enemyInitRuntime(e, i);
         s_bs.aiTimer = eRandRange(300, 900);
         g_save.discoverBoss(bd->id);
+        if (firstVisit) {
+            e.spawnInMs = (int16_t)enemySpawnInTotalMs(e);
+            spawnedIn = true;
+        }
         char msg[96];
         std::snprintf(msg, sizeof(msg), "%s: %s", bd->name, bd->subtitle);
         showToast(msg, Gfx::COL_PINK);
     }
+    if (spawnedIn) g_audio.playSfx(SfxId::enemy_spawn);
     g_audio.setMusicTrack(MusicTrack::boss);
 }
 
@@ -1146,6 +1152,7 @@ static void bossOnDeath(RoomData& r, EnemySpawn& e) {
     r.bossDefeated = true;
     r.cleared = true;
     r.doorsLocked = false;
+    if (syncAnvilDoors()) showToast("Stone grinds somewhere on the floor...", Gfx::COL_GRAY);
     buildRoomTilemap();
     g_audio.playSfx(SfxId::boss_dead);
     bossLaughStop();
@@ -1239,11 +1246,238 @@ static void bossDrawNyarBody(const EnemySpawn& e, int ex, int ey) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// First-visit entrances of the floor 1-6 bosses (Phaser drawBossSpawnFx / updateBossSpawnSprite), 1600 ms. Everything is a pure function of t
+// (Q8, 0..256) and drawn under the boss. The OBJ layer has no alpha: floor shapes are flat discs (50% hardware blend where the reference is
+// translucent and nothing lies under them), lines / outlines / particles are tinted spark / star sprites that shrink away over the last 15% of t,
+// and the body is cropped / dithered / scaled by drawTopBossFx. At most ~30 sprites and 12 particle + 3 disc colours per frame.
+// ---------------------------------------------------------------------------------------------
+
+static constexpr int BS_FLOOR = 5500;      // floor discs (stacked ones add +10 each), under every actor
+static constexpr int BS_PART_LOW = 5600;   // floor-level specks
+static constexpr int BS_PART_HIGH = 8500;  // rising specks, still under the boss (depth 9000)
+static constexpr uint8_t BS_BEAT[3] = { 77, 141, 205 };                          // Everheart heartbeats at t = 0.3 / 0.55 / 0.8
+static constexpr uint32_t BS_BEAT_COL[3] = { 0xff47b6, 0xf43f5e, 0xfda4af };
+
+static int bsRamp(int t, int fromPct, int lenPct) { return clampInt((t * 100 - fromPct * 256) / lenPct, 0, 256); } // clamp01((t - from) / len)
+static int bsEase(int t) { const int inv = 256 - t; return 256 - ((inv * inv * inv) >> 16); }                    // 1 - (1 - t)^3
+static int bsFade(int t) { return t > 217 ? ((256 - t) * 256) / 39 : 256; }                                       // everything fades over the last 15%
+
+static void bsPt(int x, int y, uint32_t col, int scale256, int fade, bool star, int depth) {
+    const int s = (scale256 * fade) >> 8;
+    if (s < 80 || Gfx::g_renderer.oamFree() < B_OAM_RESERVE) return;
+    Gfx::g_renderer.drawTopParticle(x, y, star, col, false, s, depth);
+}
+// Particle on the ellipse (rx, ry) around cx, cy at angle a
+static void bsPtE(int cx, int cy, int16_t a, int rx, int ry, uint32_t col, int scale256, int fade, bool star, int depth) {
+    bsPt(cx + toInt(fxCos(a) * rx), cy + toInt(fxSin(a) * ry), col, scale256, fade, star, depth);
+}
+// Floor ellipse with radii in 1/16 px. alpha256 < 230 draws it 50% blended with the colour pre-dimmed to alpha * colour + 0.5 * floor.
+static void bsDisc(int x, int y, int rxQ4, int ryQ4, int fade, uint32_t col, int alpha256, int depth) {
+    rxQ4 = (rxQ4 * fade) >> 8;
+    ryQ4 = (ryQ4 * fade) >> 8;
+    if (rxQ4 < 16 || ryQ4 < 8 || Gfx::g_renderer.oamFree() < B_OAM_RESERVE) return;
+    const bool blend = alpha256 < 230;
+    if (blend) {
+        const int k = std::min(256, alpha256 * 2);
+        col = (((((col >> 16) & 255) * k) >> 8) << 16) | (((((col >> 8) & 255) * k) >> 8) << 8) | ((((col & 255) * k) >> 8));
+    }
+    Gfx::g_renderer.drawTopFloorDisc(x, y, rxQ4, ryQ4, col, blend, depth);
+}
+
+// Floor effects of each entrance, cx / cy = the spot on the floor (screen px).
+static void bossDrawSpawnFx(int bi, int cx, int cy, int t) {
+    const int F = bsFade(t);
+    switch (bi) {
+        case 0: { // hollow_stag: moonlight column, soil, 8 thorny roots, drifting leaves
+            const int open = bsRamp(t, 0, 25);
+            const int colH = (64 * bsRamp(t, 0, 30)) >> 8;
+            bsDisc(cx, cy, (352 * open) >> 8, (128 * open) >> 8, F, 0x0b1a2e, 141, BS_FLOOR);
+            if (colH >= 4) {
+                bsDisc(cx, cy - colH / 2, 224, colH * 8, F, 0xcfe8ff, 56, BS_FLOOR + 10);
+                bsDisc(cx, cy - colH / 2, 80, colH * 8, F, 0xffffff, 77, BS_FLOOR + 20);
+            }
+            const int grow = bsRamp(t, 0, 60);
+            for (int i = 0; i < 8; i++) {
+                const int16_t a = (int16_t)((BRAD_FULL * i) / 8 + 1825);
+                const int len = (30 * grow * (179 + 38 * ((i * 5) % 3))) >> 16;
+                if (len < 1) continue;
+                for (int seg = 2; seg <= 4; seg += 2) { // 4 wiggling segments -> the middle and the tip
+                    const int f = seg * 64;
+                    const int wig = (fxSin((int16_t)(t * 183 + i * 8866 + seg * 5215)) * 3 * f) >> 20;
+                    const int lf = (len * f) >> 8;
+                    const int x = cx + toInt(fxCos(a) * lf) - toInt(fxSin(a) * wig);
+                    const int y = cy + (((toInt(fxSin(a) * lf) + toInt(fxCos(a) * wig)) * 154) >> 8);
+                    bsPt(x, y, seg == 2 ? 0x3b2a1a : 0x6b4a2b, 256, F, seg == 2, BS_PART_LOW);
+                }
+            }
+            for (int j = 0; j < 5; j++) {
+                const int i = j * 2 + 1;
+                const int16_t a = (int16_t)(i * 10952 + t * 61);
+                const int rise = (t * 55 * (3 + (i & 3)) / 1536 + i * 9) % 60;
+                bsPt(cx + toInt(fxCos(a) * (8 + ((i * 7) % 5) * 5)), cy - 6 - rise, (j & 1) ? 0x4ade80 : 0x86efac, 256, F, false, BS_PART_HIGH);
+            }
+        } break;
+        case 1: { // crystal_guardian: 8 shards fold inward, prismatic ring
+            static constexpr uint32_t kCol[4] = { 0xf9a8d4, 0x67e8f9, 0xc4b5fd, 0xfde68a };
+            const int open = bsRamp(t, 0, 20);
+            bsDisc(cx, cy, (368 * open) >> 8, (144 * open) >> 8, F, 0x1e1b4b, 128, BS_FLOOR);
+            const int r = 6 + (34 * (256 - bsEase(t))) / 256;
+            const int size256 = (8 * (256 - ((141 * t) >> 8)) * bsRamp(t, 0, 15)) >> 8; // 8 px * (1 - 0.55 t), px x 256
+            for (int i = 0; i < 8; i++) {
+                bsPtE(cx, cy - 4, (int16_t)(i * 4096 + t * 24), r, (r * 154) >> 8, kCol[i & 3], size256 / 5, F, true, BS_PART_HIGH); // 5 px star cell
+            }
+            const int rx = 6 + ((35 * t) >> 8);
+            for (int k = 0; k < 10; k++) {
+                bsPtE(cx, cy - 4, (int16_t)((BRAD_FULL * k) / 10), rx, (rx * 154) >> 8, kCol[((t * 12) >> 8) & 3], 256, F, false, BS_PART_LOW);
+            }
+        } break;
+        case 2: { // mothercap: spore puffs, 8 mushrooms popping up, drifting specks
+            const int open = bsRamp(t, 0, 30);
+            bsDisc(cx, cy, (416 * open) >> 8, (160 * open) >> 8, F, 0x3b0a45, 115, BS_FLOOR);
+            const int ring = 8 + ((30 * bsEase(t)) >> 8);
+            for (int i = 0; i < 6; i++) {
+                const int16_t a = (int16_t)((BRAD_FULL * i) / 6 + t * 16);
+                const int sw = fxSin((int16_t)(t * 285 + i * 5215));
+                const int rQ4 = sw > 1365 ? 80 : (sw < -1365 ? 32 : 56); // radius 3 +- 2 px in 3 steps (shares affine matrices)
+                bsDisc(cx + toInt(fxCos(a) * ring), cy - 6 + (toInt(fxSin(a) * ring) >> 1), rQ4, rQ4, F, 0xe9d5ff, 90, BS_FLOOR + 10);
+            }
+            for (int i = 0; i < 8; i++) {
+                const int pop = bsRamp(t, 12 + 4 * i, 25);
+                if (pop <= 0) continue;
+                const int16_t a = (int16_t)(i * 4096 + 2086);
+                const int px = cx + toInt(fxCos(a) * 30), py = cy + toInt(fxSin(a) * 15);
+                bsPt(px, py - ((5 * pop) >> 9), 0xfde68a, 256, F, false, BS_PART_LOW);
+                bsPt(px, py - ((5 * pop) >> 8), (i & 1) ? 0xc084fc : 0xf472b6, ((pop * 4 + 255) >> 8) * 115, F, true, BS_PART_HIGH); // cap: 4 sizes
+            }
+            for (int j = 0; j < 5; j++) {
+                const int i = j * 3;
+                const int16_t a = (int16_t)(i * 9909);
+                const int rise = ((t * (28 + 10 * (i % 5)) * 3) / 896 + i * 7) % 56;
+                bsPt(cx + toInt(fxCos(a) * (6 + (i * 11) % 28)), cy - rise, 0xf5d0fe, 256, F, false, BS_PART_HIGH);
+            }
+        } break;
+        case 3: { // sludge_empress: acid pool, bubbles, drips
+            const int open = bsRamp(t, 0, 30);
+            bsDisc(cx, cy + 2, (448 * open) >> 8, (176 * open) >> 8, F, 0x86efac, 256, BS_FLOOR);       // rim
+            bsDisc(cx, cy + 2, (432 * open) >> 8, (160 * open) >> 8, F, 0x14532d, 256, BS_FLOOR + 10);   // pool
+            bsDisc(cx, cy + 2, (352 * open) >> 8, (128 * open) >> 8, F, 0x1c9248, 256, BS_FLOOR + 20);   // lighter inner (pre-mixed, nothing to blend with)
+            for (int i = 0; i < 6; i++) {
+                const int ph = ((t * 16) / 5 + i * 95) & 255; // (t * 3.2 + i * 0.37) % 1
+                if (ph > 230) continue;                        // popped
+                const int16_t a = (int16_t)(i * 12516);
+                const int bx = cx + toInt(fxCos(a) * (6 + (i % 4) * 6));
+                const int by = cy + 2 + toInt(fxSin(a) * (2 + (i % 3) * 2)) - ((ph * 4) >> 8);
+                bsPt(bx, by, 0xbbf7d0, (512 + 7 * ((ph >> 6) * 64 + 32)) / 5, F, true, BS_PART_LOW); // grows 2 -> 9 px in 4 steps
+            }
+            static constexpr int8_t kDrip[4] = { 0, 2, 3, 5 };
+            const int drip = bsRamp(t, 30, 50), dripFade = 256 - bsRamp(t, 80, 20);
+            for (int k = 0; k < 4; k++) {
+                const int i = kDrip[k];
+                const int dl = ((4 + (i % 3) * 4) * drip * dripFade) >> 16;
+                if (dl >= 1) bsPt(cx - 15 + i * 6, cy - 12 - dl, 0x4ade80, 256, F, false, BS_PART_HIGH);
+            }
+        } break;
+        case 4: { // clockwork_witch: brass clock face spins up, gear teeth, final time-stop ring
+            const int open = bsRamp(t, 0, 25);
+            const int rxQ4 = (384 * open) >> 8, ryQ4 = (230 * open) >> 8;
+            bsDisc(cx, cy, rxQ4, ryQ4, F, 0xfbbf24, 256, BS_FLOOR);                                       // rim
+            bsDisc(cx, cy, std::max(0, rxQ4 - 32), std::max(0, ryQ4 - 19), F, 0x451a03, 256, BS_FLOOR + 10); // face
+            const int rx = (24 * open) >> 8, ry = (rx * 154) >> 8;
+            if (rx >= 4) {
+                for (int i = 0; i < 12; i++) bsPtE(cx, cy, (int16_t)((BRAD_FULL * i) / 12), (rx * 230) >> 8, (ry * 230) >> 8, 0xfde68a, 256, F, false, BS_PART_LOW);
+                const int16_t ma = (int16_t)(t * 384 - 8192); // minute hand: 3 turns
+                for (int k = 1; k <= 3; k++) bsPtE(cx, cy, ma, (rx * k) >> 2, (ry * k) >> 2, 0xfef3c7, 256, F, false, BS_PART_LOW + 10);
+                const int16_t ha = (int16_t)(t * 64 - 8192); // hour hand: half a turn
+                bsPtE(cx, cy, ha, (rx * 22) / 100, (ry * 22) / 100, 0xf59e0b, 256, F, false, BS_PART_LOW + 10);
+                bsPtE(cx, cy, ha, (rx * 45) / 100, (ry * 45) / 100, 0xf59e0b, 256, F, false, BS_PART_LOW + 10);
+                if (t <= 200) {
+                    for (int i = 0; i < 6; i++) { // gear teeth orbit in opposite directions
+                        bsPtE(cx, cy, (int16_t)((BRAD_FULL * i) / 6 + ((i & 1) ? -t : t) * 51), (rx * 302) >> 8, (ry * 302) >> 8, 0xb45309, 256, F, false, BS_PART_LOW);
+                    }
+                }
+            }
+            if (t > 200) {
+                const int p = bsRamp(t, 78, 22);
+                const int pr = 24 + ((60 * p) >> 8);
+                for (int i = 0; i < 10; i++) {
+                    bsPtE(cx, cy, (int16_t)((BRAD_FULL * i) / 10), pr, (pr * 154) >> 8, 0xfbbf24, 320, ((256 - p) * F) >> 8, false, BS_PART_HIGH);
+                }
+            }
+        } break;
+        case 5: { // withered_everheart: crimson floor, 10 thorned vines creep out and wither, three heartbeat rings
+            const int open = bsRamp(t, 0, 20);
+            bsDisc(cx, cy, (400 * open) >> 8, (144 * open) >> 8, F, 0x1a0510, 154, BS_FLOOR);
+            const int creep = bsRamp(t, 0, 55);
+            const int wither = 256 - ((102 * bsRamp(t, 70, 30)) >> 8);
+            for (int i = 0; i < 10; i++) {
+                const int16_t a = (int16_t)((BRAD_FULL * i) / 10 + 1043);
+                const int len = (34 * creep * wither * (179 + 26 * ((i * 3) % 4))) >> 24;
+                if (len < 1) continue;
+                bsPtE(cx, cy, a, (len * 140) >> 8, (len * 84) >> 8, (i & 1) ? 0x581c3a : 0x3b0a24, 256, F, true, BS_PART_LOW); // vine
+                bsPtE(cx, cy, a, len, (len * 154) >> 8, 0x7f1d4e, 256, F, false, BS_PART_LOW + 10);                             // thorn tip
+            }
+            for (int b = 0; b < 3; b++) {
+                const int p = ((t - BS_BEAT[b]) * 256) / 51; // 0.2 of t per beat
+                if (p < 0 || p > 256) continue;
+                const int rr = 8 + ((34 * p) >> 8);
+                for (int k = 0; k < 8; k++) {
+                    bsPtE(cx, cy - 2, (int16_t)((BRAD_FULL * k) / 8), rr, (rr * 141) >> 8, BS_BEAT_COL[b], 384, ((256 - p) * F) >> 8, false, BS_PART_HIGH);
+                }
+            }
+        } break;
+        default: break;
+    }
+}
+
+// Body of each entrance (updateBossSpawnSprite): scale (scaleY 0 = scaleX), kept top rows, dither alpha (0..16) and downward offset in px.
+static void bossSpawnSprite(int bi, int t, int& scaleX, int& scaleY, int& crop, int& alpha16, int& yOff) {
+    const int E = bsEase(t);
+    alpha16 = bsRamp(t, 20, 60) >> 4;
+    switch (bi) {
+        case 0: // scanned in from the antlers down
+            crop = (bsRamp(t, 25, 60) * 32 + 255) >> 8;
+            alpha16 = 16;
+            break;
+        case 1: { // prismatic flicker
+            const int flick = fxSin((int16_t)(t * 1426)) > -1229 ? 256 : 115; // sin(70 t) > -0.3 ? 1 : 0.45
+            alpha16 = ((bsRamp(t, 30, 50) * flick) >> 8) >> 4;
+        } break;
+        case 2: { // swells up with a squash-and-stretch wobble
+            const int grow = 64 + ((192 * E) >> 8);
+            const int wob = (((fxSin((int16_t)(t * 570)) * 36) >> 12) * (256 - t)) >> 8; // 0.14 sin(28 t) (1 - t)
+            scaleX = (grow * (256 + wob)) >> 8;
+            scaleY = (grow * (256 - wob)) >> 8;
+            alpha16 = bsRamp(t, 10, 40) >> 4;
+        } break;
+        case 3: // rises out of the pool: top rows only, sunk by the hidden rest so the visible bottom stays at the pool surface
+            crop = (bsRamp(t, 30, 62) * 32 + 255) >> 8;
+            yOff = 32 - crop;
+            alpha16 = 16;
+            break;
+        case 4: // stutters into place in 16 time-skip steps
+            alpha16 = t < 90 ? 0 : ((((t * 16) >> 8) % 3) == 0 ? 5 : 16);
+            break;
+        case 5: { // swells with three heartbeats
+            int pulse = 0;
+            for (int b = 0; b < 3; b++) {
+                const int d = std::abs(t - (int)BS_BEAT[b]);
+                if (d >= 26) continue;
+                const int xx = (d * 20 * d * 20) >> 8; // ((t - beat) / 0.05)^2 in Q8
+                pulse += 65536 / (256 + xx + ((xx * xx) >> 9)); // ~ exp(-x^2)
+            }
+            scaleX = ((179 + ((77 * E) >> 8)) * (256 + ((31 * pulse) >> 8))) >> 8;
+            alpha16 = bsRamp(t, 10, 40) >> 4;
+        } break;
+        default: break;
+    }
+}
+
 static void bossDrawEntity(const RoomData& r, const EnemySpawn& e, int ex, int ey) {
     const auto* bd = Data::findBoss(e.defId);
     if (!bd) return;
     int bi = (int)(bd - &Data::BOSSES[0]);
-    if (bi == 1) {
+    if (bi == 1 && e.spawnInMs <= 0) {
         int count = bossIsPhase2(e) ? 3 : 2;
         int shieldSpr = Assets::findEnvSprite("obj_crystal_shield");
         for (int k = 0; k < count; k++) {
@@ -1267,7 +1501,13 @@ static void bossDrawEntity(const RoomData& r, const EnemySpawn& e, int ex, int e
     }
     int frame = (int)((s_eTimeMs / 280u) & 1u);
     int spr = Assets::findBossSprite(bd->spriteKey);
-    Gfx::g_renderer.drawTopBossFx(ex, ey, spr, frame, false, flash, tint, 256);
+    int scaleX = 256, scaleY = 0, crop = 32, alpha16 = 16, yOff = 0;
+    if (e.spawnInMs > 0) {
+        const int t = 256 - (e.spawnInMs * 256) / BOSS_SPAWN_IN_MS;
+        bossDrawSpawnFx(bi, ex, ey + 4, t);
+        bossSpawnSprite(bi, t, scaleX, scaleY, crop, alpha16, yOff);
+    }
+    Gfx::g_renderer.drawTopBossFx(ex, ey + yOff, spr, frame, false, flash, tint, scaleX, crop, alpha16, scaleY);
     (void)r;
 }
 

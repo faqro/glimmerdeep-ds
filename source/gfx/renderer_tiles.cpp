@@ -3,6 +3,7 @@
 // 7 gate backing, 8 gate frame, 9 gate bar, 10 gate bar highlight, 11 gate crossbar,
 // 12/13 secret-crack hint over wallTop/wallDark (boss-gate orange/centre in the Level 7 hallway),
 // 14 obstacle accent (Level 7: void vein A), 15 (Level 7: void vein B).
+// Anvil-room door block: 12 outline, 13 rivets, 15 cross bars (recoloured per room), 11 body, 10 light edge.
 #include "renderer.hpp"
 #include <cstdlib>
 
@@ -82,6 +83,16 @@ uint8_t veinPix(int x, int y, uint8_t floorIdx) {
     return floorIdx;
 }
 
+// Reinforced block of an anvil room's doorway (palette: 12 outline, 11 body, 10 light edge, 15 cross bars, 13 rivets; see setAnvilDoorColors)
+uint8_t anvilDoorPix(int x, int y) {
+    if (x < 1 || x > 14 || y < 1 || y > 14) return 12;
+    uint8_t c = 11;
+    if (x == 1 || y == 1) c = 10;
+    if (x == 7 || x == 8 || y == 7 || y == 8) c = 15;
+    if ((x == 3 || x == 4 || x == 11 || x == 12) && (y == 3 || y == 4 || y == 11 || y == 12)) c = 13;
+    return c;
+}
+
 uint16_t mix15(uint16_t fg, uint16_t bg, int alpha256) {
     int fr = fg & 31, fgn = (fg >> 5) & 31, fb = (fg >> 10) & 31;
     int br = bg & 31, bgn = (bg >> 5) & 31, bb = (bg >> 10) & 31;
@@ -129,6 +140,7 @@ void Renderer::buildTopRoomTiles(uint16_t* gfx, uint16_t* pal) {
     paintBlock4(gfx, RT_OBSTACLE_TALL, [](int x, int y) { return wallPix(x, y, 2, 14, 2); });
     paintBlock4(gfx, RT_BOSS_GATE, [](int x, int y) { return wallPix(x, y, 1, 10, 3); });
     paintBlock4(gfx, RT_BOSS_GATE_TALL, [](int x, int y) { return wallPix(x, y, 1, 14, 3); });
+    paintBlock4(gfx, RT_ANVIL_DOOR, [](int x, int y) { return anvilDoorPix(x, y); });
     paintBlock4(gfx, RT_FLOOR_DARK_VEIN, [](int x, int y) { return veinPix(x, y, 1); });
     paintBlock4(gfx, RT_FLOOR_LIGHT_VEIN, [](int x, int y) { return veinPix(x, y, 2); });
     paintBlock4(gfx, RT_DOOR_OPEN_N, [](int x, int y) { return arrowPix(x, y, 0); });
@@ -161,6 +173,14 @@ void Renderer::setBossGateColors() {
     uint16_t orange = mix15(RGB15(31, 17, 3), BG_PALETTE[15 * 16 + 4], 192); // 0xff8c1a at alpha .75
     BG_PALETTE[15 * 16 + 12] = orange;
     BG_PALETTE[15 * 16 + 13] = mix15(RGB15(1, 1, 2), orange, 230);           // 0x0b0917 at alpha .9
+}
+
+// Anvil-room doors share the room with other doors/obstacles, so only entries free there are recoloured: 12/13 (secret-crack hint, unused
+// beside an anvil door) and 15 (Level 7 void vein only). Body and light edge reuse the gate bar colours (10/11).
+void Renderer::setAnvilDoorColors() {
+    BG_PALETTE[15 * 16 + 12] = RGB15(3, 5, 6);    // 0x1f2937 outline
+    BG_PALETTE[15 * 16 + 13] = RGB15(26, 26, 27); // 0xd1d5db rivets
+    BG_PALETTE[15 * 16 + 15] = RGB15(6, 8, 10);   // 0x374151 cross bars
 }
 
 } // namespace Gfx

@@ -395,6 +395,7 @@ async function exportSprites() {
   const mod = { exports: exportsObj };
   fn(exportsObj, requireMock, mod, Phaser, palettesMod.PLAYER_PALETTES || [], palettesMod.DLC_CHARACTERS || [], []);
   const PixelArtGenerator = mod.exports.PixelArtGenerator;
+  globalThis.isKaiOsBuild = () => false; // PixelArtGenerator.generateAll() calls this build-flag helper (imported from a module the mock loader skips)
   const gen = new PixelArtGenerator(mockScene);
   gen.generateAll();
 
@@ -572,7 +573,7 @@ async function exportSprites() {
   }
 
   // Environment objects & hazards (16x16)
-  const tallKeys = ['obj_altar', 'obj_merchant', 'obj_shrine'];
+  const tallKeys = ['obj_altar', 'obj_merchant', 'obj_shrine', 'obj_anvil'];
   const bigKeys = ['glow_soft', 'obj_portal', 'prop_pillar', 'prop_pillar_broken'];
   const envKeys = keysWith((k) =>
     (k.startsWith('obj_') || k.startsWith('tile_') || k.startsWith('prop_')) && !tallKeys.includes(k) && !bigKeys.includes(k)

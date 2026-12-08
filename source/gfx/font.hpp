@@ -30,12 +30,12 @@ inline constexpr uint16_t TILE_BAR5_BASE = 110;    // 9 tiles: dark 5px bar, k/8
 inline constexpr uint16_t TILE_BOSSBAR_BASE = 119; // 9 tiles: same, filled with shared index 15
 inline constexpr uint16_t TILE_BAR3_BASE = 128;    // 9 tiles: dark 3px bar, k/8 filled with index 1
 inline constexpr uint16_t TILE_CELL_BASE = 137;    // 14 tiles: 7x7 square of palette index 2..15 with transparent gap
-inline constexpr int FRAME_COLOR_COUNT = 7;        // 2x2 framed map cells: visited, unvisited, boss, merchant, heal, treasure, current
+inline constexpr int FRAME_COLOR_COUNT = 8;        // 2x2 framed map cells: visited, unvisited, boss, merchant, heal, treasure, current, anvil
 inline constexpr uint16_t TILE_FRAME_BASE = 153;   // FRAME_COLOR_COUNT * 4 tiles (TL, TR, BL, BR)
-inline constexpr uint16_t TILE_BADGE_BASE = 181;   // 4 tiles: 6x6 badge with dark stroke in shared index 11..14
-inline constexpr uint16_t TILE_CORR_BASE = 185;    // 4 tiles: corridor pieces H-top, H-bottom, V-left, V-right (2px line across the tile seam)
-inline constexpr uint16_t TILE_BOXED_BASE = 192;   // 96 glyph tiles with a dark panel behind the letters
-inline constexpr uint16_t TILE_PANEL_BASE = 288;   // 9 tiles: bordered panel (fill, T, B, L, R, TL, TR, BL, BR)
+inline constexpr uint16_t TILE_BADGE_BASE = 185;   // 4 tiles: 6x6 badge with dark stroke in shared index 11..14
+inline constexpr uint16_t TILE_CORR_BASE = 189;    // 4 tiles: corridor pieces H-top, H-bottom, V-left, V-right (2px line across the tile seam)
+inline constexpr uint16_t TILE_BOXED_BASE = 193;   // 96 glyph tiles with a dark panel behind the letters
+inline constexpr uint16_t TILE_PANEL_BASE = 289;   // 9 tiles: bordered panel (fill, T, B, L, R, TL, TR, BL, BR)
 inline constexpr uint16_t TILE_DYN_BASE = 300;     // pool of tiles composed at runtime by drawTextPx/drawEllipsePx (main text layer only)
 inline constexpr uint16_t TILE_DYN_END = 512;
 

@@ -10,15 +10,15 @@ inline constexpr int ITEM_BASE = 86;
 inline constexpr int PROJ_BASE = 158;
 inline constexpr int ENV_BASE = 175;
 inline constexpr int TALL_BASE = 201; // 16x32 env objects (2 cells each)
-inline constexpr int BIG_BASE = 207;   // 32x32 env objects (4 cells each, TL TR BL BR)
-inline constexpr int HUD_BASE = 223;
-inline constexpr int ATLAS_CELLS = 231;
+inline constexpr int BIG_BASE = 209;   // 32x32 env objects (4 cells each, TL TR BL BR)
+inline constexpr int HUD_BASE = 225;
+inline constexpr int ATLAS_CELLS = 233;
 inline constexpr int ENEMY_COUNT = 37;
 inline constexpr int BOSS_COUNT = 7;
 inline constexpr int ITEM_ICON_COUNT = 72;
 inline constexpr int PROJ_COUNT = 17;
 inline constexpr int ENV_COUNT = 26;
-inline constexpr int TALL_COUNT = 3;
+inline constexpr int TALL_COUNT = 4;
 inline constexpr int BIG_COUNT = 4;
 
 inline int findEnemySpriteScan(std::string_view key) {
@@ -200,14 +200,15 @@ inline int findEnvSpriteScan(std::string_view key) {
     if (key == "obj_altar") return 201;
     if (key == "obj_merchant") return 203;
     if (key == "obj_shrine") return 205;
-    if (key == "obj_portal") return 211;
-    if (key == "prop_pillar") return 215;
-    if (key == "prop_pillar_broken") return 219;
+    if (key == "obj_anvil") return 207;
+    if (key == "obj_portal") return 213;
+    if (key == "prop_pillar") return 217;
+    if (key == "prop_pillar_broken") return 221;
     return 175;
 }
 
 // 32x32 dithered radial glow (use with blended OAM + tint)
-inline constexpr int GLOW_SOFT = 207;
+inline constexpr int GLOW_SOFT = 209;
 
 inline int findHudSprite(std::string_view key) {
     if (key == "ui_heart_full") return 0;

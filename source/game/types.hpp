@@ -14,6 +14,9 @@ inline constexpr int MAX_ROOM_ENEMIES = 12;
 inline constexpr int MAX_ROOM_LOOT = 128;
 inline constexpr int MAX_PROJECTILES = 64;
 inline constexpr int MAX_PARTICLES = 24;
+inline constexpr int ROOM_ENTRY_GRACE_MS = 500; // damage immunity (spikes and lava included) on every room entry
+inline constexpr int ENEMY_SPAWN_IN_MS = 500;   // inert grow-in/flicker of the enemies of a room's first visit
+inline constexpr int BOSS_SPAWN_IN_MS = 1600;   // floor 1-6 bosses play their own longer entrance instead (never Nyarlathotep)
 
 enum class RoomType : uint8_t {
     start = 0,
@@ -26,7 +29,9 @@ enum class RoomType : uint8_t {
     event,
     elite,
     boss,
-    secret
+    secret,
+    maze,
+    anvil
 };
 
 enum class PuzzleKind : uint8_t {
@@ -88,6 +93,7 @@ struct EnemySpawn {
     int16_t vx = 0;
     int16_t vy = 0;
     int16_t hitFlashMs = 0;
+    int16_t spawnInMs = 0; // > 0: first-visit spawn-in, the enemy is inert and cannot be damaged
     int16_t slowMs = 0;
     int16_t windSlowMs = 0;
     int16_t poisonMs = 0;
@@ -152,7 +158,7 @@ struct PuzzleBlock { int8_t tx = 0, ty = 0, initialTx = 0, initialTy = 0; };
 struct PuzzleLight { int8_t tx = 0, ty = 0, gx = 0, gy = 0; bool lit = false; };
 
 struct PuzzleLayout {
-    PuzzleTilePos obstacles[10];
+    PuzzleTilePos obstacles[32]; // maze rooms always carry 32 wall tiles (puzzle/secret rooms use at most 10)
     uint8_t obstacleCount = 0;
     PuzzlePlate plates[8];
     uint8_t plateCount = 0;
@@ -212,6 +218,8 @@ struct RoomData {
     bool cleared = false;
     bool doorsLocked = false;
     bool secretRevealed = false;
+    bool anvilWall = false; // secret doorway leading to the anvil room: sealed by a reinforced block until the floor boss falls
+    bool anvilUsed = false;
     bool bossDefeated = false;
     bool healingUsed = false;
     bool eventUsed = false;

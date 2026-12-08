@@ -13,10 +13,11 @@ inline const Data::RoomTemplate& roomTemplate(const RoomData& r) {
     return Data::ROOM_TEMPLATES[r.templateId % Data::ROOM_TEMPLATES.size()];
 }
 
-// Template pillars + crates appear in every normal room except start/boss/healing/puzzle, tutorial, test room and shop-only merchants.
+// Template pillars + crates appear in every normal room except start/boss/healing/puzzle/maze/anvil, tutorial, test room and shop-only merchants.
 inline bool roomHasTemplatePillars(const RoomData& r) {
     return !r.isTestRoom && !r.isTutorial && r.type != RoomType::start && r.type != RoomType::boss &&
-           (r.type != RoomType::merchant || r.enemyCount > 0) && r.type != RoomType::healing && r.type != RoomType::puzzle;
+           (r.type != RoomType::merchant || r.enemyCount > 0) && r.type != RoomType::healing && r.type != RoomType::puzzle &&
+           r.type != RoomType::maze && r.type != RoomType::anvil;
 }
 
 inline bool roomHasTemplateHazards(const RoomData& r) { return r.type == RoomType::hazard && !r.isTutorial; }

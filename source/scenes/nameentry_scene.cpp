@@ -118,7 +118,7 @@ void deleteKey() {
 void confirm(bool skip) {
     uint16_t name = 0;
     if (!skip) {
-        name = currentName();
+        name = sanitizeName(currentName());
         for (int i = 0; i < NAME_LEN; i++) s_lastName[i] = i < s_len ? s_name[i] : 0;
         s_lastLen = s_len;
     }

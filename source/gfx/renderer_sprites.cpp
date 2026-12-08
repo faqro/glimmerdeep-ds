@@ -18,8 +18,10 @@ constexpr int TINT_SLOTS = 5;
 constexpr uint32_t BOSS_FLASH_OFF = 0x1C000; // 2 white boss frames (2 x 2048 B)
 // Nyarlathotep's baked body is 6 frames x 4 quadrants x 1024 B, too big to keep resident: the procedural cells (352..423, 0x16000..0x1A800)
 // and the other regions below leave no room. Two 4 KB slots hold the current and previous frame; they alternate by frame parity.
-constexpr uint32_t NYAR_SLOT_OFF[2] = { 0x1A800, 0xCF00 }; // free tail of the procedural cells; atlas BIG cells 207..222 (dead once recomposed into BIG_OFF)
+constexpr uint32_t NYAR_SLOT_OFF[2] = { 0x1A800, (uint32_t)Assets::BIG_BASE * 256 }; // free tail of the procedural cells; the 16 atlas BIG cells (dead once recomposed into BIG_OFF)
 constexpr uint32_t NYAR_BLOB_OFF = 0x1B800;  // 4 round blobs x 256 B (after slot 0)
+constexpr uint32_t SPAWN_CIRCLE_OFF = 0x1BC00; // one 32x32 spawn-in circle cell (1024 B, between the blobs and the boss flash frames)
+constexpr int SPAWN_PAL_BASE = 26;           // ext palette row 2, entries 26..28: circle fill 0x05030c, rim 0x8b5cf6, inner ring 0x6c5bb3
 constexpr uint32_t BIG_OFF = 0x1D000;        // recomposed 32x32 env sprites (1024 B each)
 constexpr uint32_t PART_OFF = 0x1E000;       // particle_spark / particle_star cell copies, one per dynamic colour (2 x 12 x 256 B)
 constexpr int PART_PAL_BASE = 32;            // ext palette row 2, entries 32..43: the dynamic particle colours
@@ -84,6 +86,26 @@ void Renderer::initSpriteVram() {
     vramNyarBlob_ = (uint16_t*)((uint8_t*)SPRITE_GFX + NYAR_BLOB_OFF);
     loadNyar(vramNyarBlob_, NyarArt::BLOB, (int)sizeof(NyarArt::BLOB));
 
+    // Spawn-in summoning circle: 32x32 disc (outer r 14..16 = rim, inside = fill) with an inner ring at ~60% radius (r 8.5..10.5). Squared
+    // distances are measured in half pixels from the cell centre; pixel value v -> ext palette row 2 entry SPAWN_PAL_BASE + v - 1.
+    vramSpawnCircle_ = (uint16_t*)((uint8_t*)SPRITE_GFX + SPAWN_CIRCLE_OFF);
+    for (int i = 0; i < 512; i++) {
+        uint16_t pair = 0;
+        for (int k = 0; k < 2; k++) {
+            const int o = i * 2 + k;
+            const int px = (((o >> 6) & 3) << 3) + (o & 7);
+            const int py = ((o >> 8) << 3) + ((o >> 3) & 7);
+            const int dx = 2 * px - 31, dy = 2 * py - 31;
+            const int d2 = dx * dx + dy * dy;
+            unsigned v = 0;
+            if (d2 <= 32 * 32) {
+                v = d2 > 28 * 28 ? 2u : ((d2 >= 17 * 17 && d2 <= 21 * 21) ? 3u : 1u);
+            }
+            if (v) v += (unsigned)SPAWN_PAL_BASE - 1u;
+            pair = (uint16_t)(pair | (v << (8 * k)));
+        }
+        vramSpawnCircle_[i] = pair;
+    }
     // Hazard crust rim cells: 1px edge lines drawn in the palette's pure white so the tint cache can colour them
     int white = 1;
     for (int i = 1; i < 256; i++) {
@@ -208,11 +230,12 @@ ITCM_CODE int Renderer::particleSlot(uint32_t rgb24) {
     return best;
 }
 
-ITCM_CODE void Renderer::drawTopParticle(int x, int y, bool star, uint32_t rgb24, bool shrink) {
+ITCM_CODE void Renderer::drawTopParticle(int x, int y, bool star, uint32_t rgb24, bool shrink, int scale256, int depth) {
     if (oamTopIdx_ >= 128) return;
     SpriteFx fx;
-    fx.depth = 14000; // Phaser depth 14
+    fx.depth = depth; // Phaser depth 14 by default
     if (shrink) fx.scaleX = fx.scaleY = 166;
+    else if (scale256 != 256) fx.scaleX = fx.scaleY = scale256;
     const int s = particleSlot(rgb24);
     emit(x, y, SH16, vramPart_ + ((star ? PART_SLOTS : 0) + s) * 128, fx, 2, 1);
 }
@@ -221,7 +244,8 @@ bool Renderer::isWallAt(int tx, int ty) const {
     if (tx < 0 || ty < 0 || tx >= ROOM_MAX || ty >= ROOM_MAX) return false;
     uint8_t t = roomTiles_[ty * ROOM_MAX + tx];
     return t == RT_WALL_DARK || t == RT_WALL_TOP || t == RT_PILLAR || t == RT_SECRET_CRACK || t == RT_PILLAR_TALL ||
-           t == RT_SECRET_CRACK_TALL || t == RT_OBSTACLE || t == RT_OBSTACLE_TALL || t == RT_BOSS_GATE || t == RT_BOSS_GATE_TALL;
+           t == RT_SECRET_CRACK_TALL || t == RT_OBSTACLE || t == RT_OBSTACLE_TALL || t == RT_BOSS_GATE || t == RT_BOSS_GATE_TALL ||
+           t == RT_ANVIL_DOOR;
 }
 
 // Phaser draws wall rows at depth 6 + (ty*16+12)/1000 and the player at 6 + (y+6)/1000: an actor whose y is above
@@ -416,39 +440,47 @@ void Renderer::drawTopBoss(int x, int y, int spriteIdx, int frame, bool flipX) {
     drawTopBossFx(x, y, spriteIdx, frame, flipX, false);
 }
 
-void Renderer::drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX, bool hitFlashFill, uint32_t tintRgb24, int scale256) {
-    if (oamTopIdx_ >= 128) return;
+void Renderer::drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX, bool hitFlashFill, uint32_t tintRgb24, int scale256,
+                             int cropRows, int alpha16, int scaleY256) {
+    if (oamTopIdx_ >= 128 || cropRows <= 0 || alpha16 <= 0) return;
     if (tintRgb24 == 0xFFFFFF) tintRgb24 = 0;
+    cropRows = std::min(cropRows, 32);
+    alpha16 = std::min(alpha16, 16);
+    const bool shaped = cropRows < 32 || alpha16 < 16;
     int cell = spriteIdx + (frame & 1);
     uint16_t* gfx = vramBosses_ + cell * 1024;
-    if (hitFlashFill || tintRgb24) {
-        // Bitmap sprites have no palette: build the white/tinted 15-bit copy in a 2-frame scratch area
+    if (hitFlashFill || tintRgb24 || shaped) {
+        // Bitmap sprites have no palette: build the white/tinted/cropped/dithered 15-bit copy in a 2-frame scratch area
+        static constexpr uint8_t kBayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
         int slot = frame & 1;
         uint32_t key = (uint32_t)cell | (hitFlashFill ? 0x80000000u : (tintRgb24 << 5));
-        if (bossFlashKey_[slot] != key) {
+        const uint32_t shape = (uint32_t)cropRows | ((uint32_t)alpha16 << 6);
+        if (bossFlashKey_[slot] != key || bossFlashShape_[slot] != shape) {
             uint16_t* dst = vramBossFlash_ + slot * 1024;
             uint32_t tr = (tintRgb24 >> 16) & 255, tg = (tintRgb24 >> 8) & 255, tb = tintRgb24 & 255;
             for (int i = 0; i < 1024; i++) {
                 uint16_t c = gfx[i];
-                if (!(c & 0x8000)) { dst[i] = 0; continue; }
+                const int row = i >> 5; // one halfword per pixel, 32 per row
+                if (!(c & 0x8000) || row >= cropRows || (alpha16 < 16 && kBayer4[((row & 3) << 2) | (i & 3)] >= alpha16)) { dst[i] = 0; continue; }
                 if (hitFlashFill) { dst[i] = 0xFFFF; continue; }
+                if (!tintRgb24) { dst[i] = c; continue; }
                 dst[i] = (uint16_t)(0x8000 | (((c & 31) * tr + 127) / 255) | ((((c >> 5) & 31) * tg + 127) / 255 << 5) | ((((c >> 10) & 31) * tb + 127) / 255 << 10));
             }
             bossFlashKey_[slot] = key;
+            bossFlashShape_[slot] = shape;
         }
         gfx = vramBossFlash_ + slot * 1024;
     }
-    SpriteFx fx;
-    fx.flipX = flipX;
-    fx.scaleX = fx.scaleY = scale256;
-    const bool affine = scale256 != 256;
+    const int scaleY = scaleY256 ? scaleY256 : scale256;
+    const bool affine = scale256 != 256 || scaleY != 256;
     const int reach = affine ? 64 : 32;
     if (x < -reach || x > 256 + reach || y < -reach || y > 192 + reach) return;
     int idx = oamTopIdx_;
     if (affine && oamRotIdx_ < 32) {
         int id = oamRotIdx_++;
-        int inv = clampi((256 * 256) / std::max(scale256, 1), 128, 4096);
-        oamRotateScale(&oamMain, id, 0, flipX ? -inv : inv, inv);
+        int invX = clampi((256 * 256) / std::max(scale256, 1), 128, 4096);
+        int invY = clampi((256 * 256) / std::max(scaleY, 1), 128, 4096);
+        oamRotateScale(&oamMain, id, 0, flipX ? -invX : invX, invY);
         oamSet(&oamMain, idx, x - 32, y - 32, 1, 15, SpriteSize_32x32, SpriteColorFormat_Bmp, gfx, id, true, false, false, false, false);
     } else {
         oamSet(&oamMain, idx, x - 16, y - 16, 1, 15, SpriteSize_32x32, SpriteColorFormat_Bmp, gfx, -1, false, false, flipX, false, false);
@@ -483,6 +515,28 @@ void Renderer::drawTopNyarBlob(int x, int y, int kind, int scaleX256, bool hitFl
     fx.depth = depth;
     fx.blend = blend;
     emit(x, y, SH16, vramNyarBlob_ + (kind & 3) * 128, fx, hitFlash ? 1 : 2, 1);
+}
+
+void Renderer::drawTopSpawnCircle(int x, int y, int radiusQ4) {
+    if (radiusQ4 < 16) return;
+    SpriteFx fx;
+    fx.scaleX = radiusQ4; // 32 px cell: radius R px = diameter 2R = 32 * (R * 16) / 256
+    fx.scaleY = radiusQ4 / 2;
+    fx.depth = 5500; // floor level: under every actor, over plates / spikes / lava
+    emit(x, y, SHBIG, vramSpawnCircle_, fx, 2, 1);
+}
+
+void Renderer::drawTopFloorDisc(int x, int y, int rxQ4, int ryQ4, uint32_t rgb24, bool blend, int depth) {
+    if (rxQ4 < 16 || ryQ4 < 8) return;
+    SpriteFx fx;
+    fx.scaleX = std::min(rxQ4, 512); // same convention as drawTopSpawnCircle
+    fx.scaleY = std::min(ryQ4, 512);
+    fx.blend = blend;
+    fx.depth = depth;
+    // Cell 368 is the 32x32 flat disc (palette entry 13); the 0x1000000 tint flag makes entry 13 the exact colour
+    const int pal = tintSlot(0x1000000u | (rgb24 & 0xFFFFFFu));
+    if (!pal) return;
+    emit(x, y, SHBIG, vramAll_ + 368 * 128, fx, (uint8_t)pal, 1);
 }
 
 void Renderer::drawTopGlow(int x, int y, int scale256, uint32_t tintRgb24, bool blended) {

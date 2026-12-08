@@ -54,6 +54,7 @@ enum RoomTile : uint16_t {
     RT_BOSS_GATE_TALL = 108,
     RT_FLOOR_DARK_VEIN = 112, // Level 7 void-vein floors
     RT_FLOOR_LIGHT_VEIN = 116,
+    RT_ANVIL_DOOR = 120,      // reinforced stone block sealing the doorway of an anvil room (4 hardware tiles)
 };
 
 class Renderer {
@@ -62,6 +63,7 @@ public:
     void setSplashMode(bool enabled);
     void applyBiomePalette(const Data::BiomeDef& biome);
     void setBossGateColors(); // call after applyBiomePalette for rooms containing RT_BOSS_GATE tiles
+    void setAnvilDoorColors(); // call after applyBiomePalette for rooms containing RT_ANVIL_DOOR tiles
 
     // Top screen room tilemap (each 16x16 logical tile = 2x2 8x8 hardware tiles). Rooms up to 48x48 tiles are
     // supported: the 512x512 hardware maps are streamed from a logical copy as the camera scrolls.
@@ -108,7 +110,8 @@ public:
     void drawTopReticle(int x, int y);
     // Phaser spawnParticles sprite: particle_star (5x5) / particle_spark (3x3) in an exact 0xRRGGBB colour. Colours come from a
     // 12-entry dynamic palette (ext palette row 2) that is independent of the multiplicative tint slots.
-    void drawTopParticle(int x, int y, bool star, uint32_t rgb24, bool shrink = false);
+    // scale256 (256 = 1x) and depth (Phaser depth x 1000, 14000 = over actors) are only used by the boss entrances.
+    void drawTopParticle(int x, int y, bool star, uint32_t rgb24, bool shrink = false, int scale256 = 256, int depth = 14000);
     // ---- Exact-tint / transform sprite API (renderer_sprites.cpp). All x,y are the sprite CENTRE in screen px. ----
     // Multiplicative tint (0xRRGGBB, Phaser setTint default mode) applied to subsequent drawTopItem/Proj/Env/Player calls
     // whose pal is 0. Up to 5 distinct tints are live at once (ext palette slots 7..11, LRU).
@@ -118,7 +121,10 @@ public:
     // Enemy/skeleton sprite with Phaser-style scale (256 = 1x, max ~512), tint and white FILL hit flash.
     void drawTopEnemyFx(int x, int y, int spriteIdx, int frame, bool flipX, uint32_t tintRgb24, int scale256, bool hitFlashFill = false);
     // Boss (Bmp 32x32): white FILL flash, multiplicative tint, scale (256 = 1x, up to 512 = 2x / 64px).
-    void drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX, bool hitFlashFill = false, uint32_t tintRgb24 = 0, int scale256 = 256);
+    // cropRows (< 32) keeps only the top rows of the sprite, alpha16 (< 16) ordered-dithers it away (the OBJ layer has no per-sprite alpha),
+    // scaleY256 (0 = same as scale256) allows a non-uniform scale. Used by the boss entrances; each combination is cached in the flash scratch frame.
+    void drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX, bool hitFlashFill = false, uint32_t tintRgb24 = 0, int scale256 = 256,
+                       int cropRows = 32, int alpha16 = 16, int scaleY256 = 0);
     // Soft glow (Phaser glow_soft 64px at scale s -> scale256 = 512*s... clamps at ~1.0 of 64px). Blended 50% by default.
     void drawTopGlow(int x, int y, int scale256, uint32_t tintRgb24, bool blended = true);
     // Fully general item/projectile/env-cell draw: rotation (BRAD, 0..32767 clockwise), non-uniform scale (256 = 1x),
@@ -139,6 +145,11 @@ public:
     // Small round sprites for his tentacles and arm: kind 0 = violet-dark halo, 1 = bright violet halo, 2 = orange arm tip, 3 = plain black.
     // scaleX256/scaleY256: 256 = 16 px (scaleY256 0 = same as scaleX256). hitFlash fills them white.
     void drawTopNyarBlob(int x, int y, int kind, int scaleX256, bool hitFlash, int depth = 8900, bool blend = false, int scaleY256 = 0);
+    // Dark summoning circle of the first-visit enemy spawn-in: flat 2:1 ellipse (near-black fill, violet rim, smaller inner ring) lying on the
+    // floor under the actors. x,y = ellipse centre, radiusQ4 = horizontal radius in 1/16 px.
+    void drawTopSpawnCircle(int x, int y, int radiusQ4);
+    // Flat-coloured floor ellipse (boss entrances): the 32x32 disc cell in an exact colour (tint slot), radii in 1/16 px (16..512), blend = 50% over the floor.
+    void drawTopFloorDisc(int x, int y, int rxQ4, int ryQ4, uint32_t rgb24, bool blend, int depth);
     // Hazard crust: 1px edge lines of a lava/acid tile (mask bits: 1 top, 2 bottom, 4 left, 8 right = edges NOT shared
     // with another hazard tile). x,y = tile centre.
     void drawTopRim(int x, int y, int edgeMask, bool acid);
@@ -180,6 +191,7 @@ private:
     uint32_t frameNo_ = 0;
     int camX_ = 0, camY_ = 0;
     uint32_t bossFlashKey_[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};
+    uint32_t bossFlashShape_[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}; // crop rows / dither alpha of the cached flash frame
     int32_t oamKey_[128];
     int16_t rotAng_[32], rotIx_[32], rotIy_[32];
     uint32_t rotValidMask_ = 0;
@@ -192,6 +204,7 @@ private:
     uint16_t* vramNyarBody_[2] = {nullptr, nullptr}; // two 4 KB slots; the current animation frame is streamed in on demand
     int nyarBodyFrame_[2] = {-1, -1};
     uint16_t* vramNyarBlob_ = nullptr;
+    uint16_t* vramSpawnCircle_ = nullptr;
     uint32_t partKey_[PART_SLOTS] = {};
     uint32_t partLastUse_[PART_SLOTS] = {};
     bool partDirty_ = false;

@@ -8,7 +8,7 @@
 using namespace Game;
 
 static const char* typeName(RoomType t) {
-    static const char* n[] = {"start","combat","hazard","treasure","puzzle","merchant","healing","event","elite","boss","secret"};
+    static const char* n[] = {"start","combat","hazard","treasure","puzzle","merchant","healing","event","elite","boss","secret","maze","anvil"};
     return n[(int)t];
 }
 static const char* kindName(LootKind k) {
@@ -53,6 +53,9 @@ static void dump(const char* day, int lvl, uint32_t seed, const FloorData& f) {
             }
             bool hasShop = r.shopStock[0].itemId != nullptr;
             if (hasShop) for (int i = 0; i < 3; i++) if (r.shopStock[i].itemId) std::printf("  S %s %d sold=%d\n", r.shopStock[i].itemId, r.shopStock[i].price, r.shopStock[i].sold);
+            if (r.type == RoomType::maze) {
+                for (int i = 0; i < r.puzzle.obstacleCount; i++) std::printf("  O %d,%d\n", r.puzzle.obstacles[i].tx, r.puzzle.obstacles[i].ty);
+            }
             if (r.type == RoomType::puzzle || r.type == RoomType::secret) {
                 const auto& p = r.puzzle;
                 for (int i = 0; i < p.obstacleCount; i++) std::printf("  O %d,%d\n", p.obstacles[i].tx, p.obstacles[i].ty);

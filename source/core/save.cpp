@@ -318,7 +318,15 @@ bool SaveManager::readCart(SaveData& out) {
 // Flash carts with an SD card keep a file; plain cartridges / emulators keep it in the cartridge's backup memory.
 void SaveManager::load() {
     SaveData tmp;
-    if (readFat(tmp) || readCart(tmp)) data_ = tmp;
+    if (readFat(tmp) || readCart(tmp)) {
+        data_ = tmp;
+        // Name 0 is an anonymous entry; everything else was typed by the player
+        for (int i = 0; i < LEADERBOARD_MAX; i++) {
+            if (data_.leaderboardNames[i]) data_.leaderboardNames[i] = sanitizeName(data_.leaderboardNames[i]);
+            if (data_.leaderboardEasyNames[i]) data_.leaderboardEasyNames[i] = sanitizeName(data_.leaderboardEasyNames[i]);
+            if (data_.allRunsNames[i]) data_.allRunsNames[i] = sanitizeName(data_.allRunsNames[i]);
+        }
+    }
 }
 
 void SaveManager::persist() {
@@ -354,7 +362,7 @@ void SaveManager::addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uin
     if (n < LEADERBOARD_MAX) n++;
     for (int i = n - 1; i > pos; i--) { board[i] = board[i - 1]; names[i] = names[i - 1]; }
     board[pos] = { elapsedMs, kills };
-    names[pos] = name;
+    names[pos] = name ? sanitizeName(name) : 0;
     count = (uint8_t)n;
     persist();
 }
@@ -371,7 +379,7 @@ int SaveManager::addAllRunsEntry(const RunEntry& e, uint16_t name) {
     if (n < LEADERBOARD_MAX) n++;
     for (int i = n - 1; i > pos; i--) { data_.allRuns[i] = data_.allRuns[i - 1]; data_.allRunsNames[i] = data_.allRunsNames[i - 1]; }
     data_.allRuns[pos] = e;
-    data_.allRunsNames[pos] = name;
+    data_.allRunsNames[pos] = name ? sanitizeName(name) : 0;
     data_.allRunsCount = (uint8_t)n;
     persist();
     return pos;

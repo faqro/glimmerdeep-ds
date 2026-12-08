@@ -272,6 +272,7 @@ static void killEnemy(RoomData& r, EnemySpawn& e) {
 
 static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng, bool melee) {
     if (!e.alive) return;
+    if (e.spawnInMs > 0) return;
     s_runHurtEnemy = true;
     if (melee) {
         if (e.bubbledMs > 0) enemyPopBubble(e);
@@ -840,10 +841,30 @@ static void enemyStep(RoomData& r, int idx, int dt) {
     }
 }
 
+// Total first-visit spawn-in of an enemy: bosses of floors 1-6 play their own 1600 ms entrance, Nyarlathotep (own summon sequence) never
+// spawns in at all, everything else keeps the 500 ms circle.
+static int enemySpawnInTotalMs(const EnemySpawn& e) {
+    if (!e.isBoss) return ENEMY_SPAWN_IN_MS;
+    return (e.defId && eStreq(e.defId, "nyarlathotep")) ? 0 : BOSS_SPAWN_IN_MS;
+}
+
+// Advances the first-visit spawn-in of an enemy (circle/grow-in/flicker drawn from spawnInMs); true while it is still inert.
+static bool enemyTickSpawnIn(EnemySpawn& e, int dt) {
+    if (e.spawnInMs <= 0) return false;
+    if (enemySpawnInTotalMs(e) == 0) { // Nyarlathotep: never inert, whatever set the timer
+        e.spawnInMs = 0;
+        return false;
+    }
+    e.velXQ = 0;
+    e.velYQ = 0;
+    e.spawnInMs = (int16_t)std::max(0, (int)e.spawnInMs - dt);
+    return true;
+}
+
 ITCM_CODE static void enemySeparation(RoomData& r) {
     for (int i = 0; i < r.enemyCount; i++) {
         EnemySpawn& a = r.enemies[i];
-        if (!a.alive || a.bubbledMs > 0) continue;
+        if (!a.alive || a.bubbledMs > 0 || a.spawnInMs > 0) continue;
         int sepX = 0, sepY = 0; // Q12 px/s
         for (int j = 0; j < r.enemyCount; j++) {
             if (i == j) continue;
@@ -884,6 +905,7 @@ static int updateRoomEnemies(RoomData& r) {
 
     for (int i = 0; i < r.enemyCount; i++) {
         if (!r.enemies[i].alive) continue;
+        if (enemyTickSpawnIn(r.enemies[i], dt)) continue;
         enemyStep(r, i, dt);
     }
     enemySeparation(r);
@@ -892,7 +914,7 @@ static int updateRoomEnemies(RoomData& r) {
         EnemySpawn& e = r.enemies[i];
         if (!e.alive) continue;
         alive++;
-        if (e.isBoss) continue;
+        if (e.isBoss || e.spawnInMs > 0) continue;
         if (enemyIndexOf(e) == EI("tutorial_dummy")) continue;
         enemyIntegrate(r, e, dt);
     }
@@ -921,10 +943,40 @@ static uint32_t enemyTintFor(const EnemySpawn& e, int di) {
     return 0;
 }
 
+// Phaser updateEnemySpawnIn: scale x0.4 -> x1 over the spawn-in (baseScale256 = final, already elite-scaled). The DS OBJ layer has
+// no per-sprite alpha, so the 25% -> 100% fade becomes a flicker (hidden on alternate 2-frame phases) while growing.
+static void enemySpawnScale(const EnemySpawn& e, int baseScale256, int& scale256) {
+    const int t = e.spawnInMs > 0 ? 256 - (e.spawnInMs * 256) / std::max(1, enemySpawnInTotalMs(e)) : 256;
+    scale256 = (baseScale256 * (102 + (154 * t) / 256)) / 256;
+}
+
+static bool enemySpawnFlickerHidden() { return ((s_frame >> 1) & 1u) != 0; }
+
+// Phaser drawSpawnCircle: the dark summoning circle under a spawning enemy opens over the first 45% of the spawn-in, holds until 70%,
+// then closes. The DS OBJ layer has no per-sprite alpha, so the closing fade becomes a shrink. radiusPx: 10 normal, 13 elite (bosses use bossDrawSpawnFx).
+static void drawEnemySpawnCircle(const EnemySpawn& e, int ex, int ey, int radiusPx) {
+    if (e.spawnInMs <= 0) return;
+    const int t = 256 - (e.spawnInMs * 256) / std::max(1, enemySpawnInTotalMs(e));
+    int k = 256; // 0..256 of the full radius
+    if (t < 115) {
+        const int inv = 256 - (t * 256) / 115;
+        k = 256 - (inv * inv) / 256; // quick ease-out opening
+    } else if (t >= 179) {
+        k = ((256 - t) * 256) / 77;
+    }
+    Gfx::g_renderer.drawTopSpawnCircle(ex, ey + 4, (radiusPx * 16 * k) / 256);
+}
+
 static void drawEnemyEntity(const EnemySpawn& e, const Data::EnemyDef* def, int ex, int ey, int spriteIdx) {
     int di = def ? (int)(def - &Data::ENEMIES[0]) : -1;
     int frame = (di == EI("tutorial_dummy")) ? 0 : (int)((s_eTimeMs / 280u) & 1u);
-    Gfx::g_renderer.drawTopEnemyFx(ex, ey, spriteIdx, frame, false, enemyTintFor(e, di), e.isElite ? 346 : 256, e.hitFlashMs > 0);
+    int scale256 = e.isElite ? 346 : 256;
+    if (e.spawnInMs > 0) {
+        drawEnemySpawnCircle(e, ex, ey, e.isElite ? 13 : 10);
+        enemySpawnScale(e, scale256, scale256);
+        if (enemySpawnFlickerHidden()) return;
+    }
+    Gfx::g_renderer.drawTopEnemyFx(ex, ey, spriteIdx, frame, false, enemyTintFor(e, di), scale256, e.hitFlashMs > 0);
 }
 
 static void drawEnemyProj(const Projectile& pr, int sx, int sy) {

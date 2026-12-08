@@ -189,7 +189,7 @@ void populateTutorialPuzzle(RoomData& r) {
 }
 
 bool puzzleTileSolid(const RoomData& r, int tx, int ty) {
-    if (r.type != RoomType::puzzle && r.type != RoomType::secret) return false;
+    if (r.type != RoomType::puzzle && r.type != RoomType::secret && r.type != RoomType::maze) return false;
     for (int i = 0; i < r.puzzle.obstacleCount; i++) {
         if (r.puzzle.obstacles[i].tx == tx && r.puzzle.obstacles[i].ty == ty) return true;
     }
