@@ -17,7 +17,7 @@ static constexpr int16_t RB(double rad) {
 }
 static constexpr int32_t PHK(double radPerMs) { return (int32_t)(radPerMs * 5215.18917 * 256.0); }
 
-static constexpr int EN_BODY = 7; // collision half-extent (px) used against solid tiles
+static constexpr int EN_BODY = 6; // collision half-extent (px) used against solid tiles
 static uint32_t s_eTimeMs = 0;
 static int s_eDt = 17;
 static uint32_t s_eRng = 0x2545F491u;
