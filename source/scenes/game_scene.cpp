@@ -1132,7 +1132,7 @@ static void endLanceCharge(bool grantInvuln) {
 }
 
 static bool tryLanceCharge(int16_t ang) {
-    if (s_player.attackCooldownMs > 0 || s_player.dodgeMs > 0 || s_player.downed) return false;
+    if (s_player.attackCooldownMs > 0 || s_player.dodgeMs > 0) return false;
     const int slotIdx = s_player.activeSlot;
     const auto& slot = s_player.inventory[slotIdx];
     if (slot.empty() || std::string_view(slot.id) != "umbral_lance") return false;

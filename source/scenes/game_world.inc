@@ -1053,13 +1053,13 @@ static void worldRenderEyeTrail(int camX, int camY) {
     const float ux = (float)(tx - sx) / (float)dist, uy = (float)(ty - sy) / (float)dist;
     const float nowMs = (float)s_frame * (50.0f / 3.0f);
     const int spacing = 14;
-    const int phase = (int)std::fmod(nowMs * 0.02f, (float)spacing);
+    const int phase = (int)(nowMs * 0.02f) % spacing;
     int dots = 0;
     for (int d = 16 + phase; d < dist && dots < 12; d += spacing) {
         const int x = sx + (int)(ux * (float)d) - camX, y = sy + (int)(uy * (float)d) - camY;
         if (x < -8 || x > 264 || y < -8 || y > 200) continue;
-        const float pulse = 0.6f + 0.4f * std::sin(nowMs * 0.006f - (float)d * 0.12f);
-        Gfx::g_renderer.drawTopGlow(x, y, 160, pulse > 0.8f ? 0xd8bfff : 0x8b5cf6);
+        const int16_t pulseAng = (int16_t)((int)((nowMs * 0.006f - (float)d * 0.12f) * 2608.0f) & 0x3FFF); // brads: 16384 per turn
+        Gfx::g_renderer.drawTopGlow(x, y, 160, fxSin(pulseAng) > FX_ONE / 2 ? 0xd8bfff : 0x8b5cf6);
         dots++;
     }
 }
