@@ -426,6 +426,7 @@ static void useConsumable(int slotIdx) {
         int aim = s_player.aimAngle;
         int bestIdx = -1;
         int bestScore = 0x7FFFFFFF;
+        int bestDist = 0;
         for (int i = 0; i < r.enemyCount; i++) {
             if (!r.enemies[i].alive) continue;
             int dx = r.enemies[i].x - px, dy = r.enemies[i].y - py;
@@ -435,9 +436,11 @@ static void useConsumable(int slotIdx) {
             int diff = std::abs(wrapBrad(fxAtan2(dy, dx) - aim));
             if (diff < 3650) { // < 0.7 rad
                 int score = d + (diff * 40) / 5215;
-                if (score < bestScore) { bestScore = score; bestIdx = i; }
+                if (score < bestScore) { bestScore = score; bestIdx = i; bestDist = d; }
             }
         }
+        // An enemy right next to the player is not a grapple target: the hook flies on to the first wall and hits everything in its path
+        if (bestIdx >= 0 && bestDist < 40) bestIdx = -1;
         int16_t targetAng = aim;
         int maxPull = iSqrt32(roomW * roomW + roomH * roomH);
         if (maxPull < 160) maxPull = 160;
@@ -469,7 +472,9 @@ static void useConsumable(int slotIdx) {
         if (bestIdx < 0 && wallHit) itemBurst(hookX, hookY, 0xcbd5e1, 6);
         if (bestIdx >= 0 || wallHit) g_audio.playSfx(SfxId::grapple_hit);
         s_player.invulnMs = (int16_t)std::max((int)s_player.invulnMs, 400);
-        s_grapplePullMs = 110;
+        s_grappleDurMs = std::max(30, iSqrt32(iDistSq(destX - px, destY - py)));
+        s_grapplePullMs = s_grappleDurMs;
+        s_grapplePathHit = 0;
         s_grappleStartX = px; s_grappleStartY = py;
         s_grappleDestX = destX; s_grappleDestY = destY;
         s_grappleTargetIdx = bestIdx;
@@ -574,12 +579,13 @@ static void useConsumable(int slotIdx) {
             if (!e.alive) continue;
             if (e.isBoss) {
                 if (e.slowMs < 5000) e.slowMs = 5000;
-            } else if (e.bubbledMs < 5000) {
-                e.bubbledMs = 5000;
-                e.bubbleDriftVxFx = 0;
-                e.bubbleDriftVyFx = 0;
+            } else if (e.timeFrozenMs < 5000) {
+                e.timeFrozenMs = 5000;
             }
             itemBurst(e.x, e.y, 0x6ef3ff, 6);
+        }
+        for (auto& pr : s_projs) {
+            if (pr.active && !pr.fromPlayer) pr.frozenMs = 5000;
         }
         addStatus(s_player, StatusId::sparkling, 5000);
         addStatus(s_player, StatusId::moonblessed, 5000);

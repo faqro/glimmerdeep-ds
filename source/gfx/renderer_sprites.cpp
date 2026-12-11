@@ -245,7 +245,7 @@ bool Renderer::isWallAt(int tx, int ty) const {
     uint8_t t = roomTiles_[ty * ROOM_MAX + tx];
     return t == RT_WALL_DARK || t == RT_WALL_TOP || t == RT_PILLAR || t == RT_SECRET_CRACK || t == RT_PILLAR_TALL ||
            t == RT_SECRET_CRACK_TALL || t == RT_OBSTACLE || t == RT_OBSTACLE_TALL || t == RT_BOSS_GATE || t == RT_BOSS_GATE_TALL ||
-           t == RT_ANVIL_DOOR;
+           t == RT_ANVIL_DOOR || t == RT_DOOR_LOCKED_H || t == RT_DOOR_LOCKED_V;
 }
 
 // Phaser draws wall rows at depth 6 + (ty*16+12)/1000 and the player at 6 + (y+6)/1000: an actor whose y is above

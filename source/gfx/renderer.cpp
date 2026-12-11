@@ -692,8 +692,8 @@ void Renderer::writeHwTile(int tx, int ty) {
         case RT_PILLAR_TALL: case RT_SECRET_CRACK_TALL: case RT_OBSTACLE: case RT_OBSTACLE_TALL:
         case RT_BOSS_GATE: case RT_BOSS_GATE_TALL: case RT_ANVIL_DOOR: base = rt; multi = wall = true; break;
         case RT_FLOOR_DARK_VEIN: case RT_FLOOR_LIGHT_VEIN: base = rt; multi = true; break;
-        case RT_DOOR_OPEN_N: case RT_DOOR_OPEN_S: case RT_DOOR_OPEN_W: case RT_DOOR_OPEN_E:
-        case RT_DOOR_LOCKED_H: case RT_DOOR_LOCKED_V: base = rt; multi = true; break;
+        case RT_DOOR_OPEN_N: case RT_DOOR_OPEN_S: case RT_DOOR_OPEN_W: case RT_DOOR_OPEN_E: base = rt; multi = true; break;
+        case RT_DOOR_LOCKED_H: case RT_DOOR_LOCKED_V: base = rt; multi = wall = true; break;
         default: break;
     }
     for (int q = 0; q < 4; q++) {

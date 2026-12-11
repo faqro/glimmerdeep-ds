@@ -818,7 +818,7 @@ static void worldUpdate(int dt) {
         WorldHazard& h = s_wHazards[i];
         h.tickMs = (int16_t)std::max(0, h.tickMs - dt);
         bool shouldDmg = h.tickMs <= 0;
-        if (s_roomEntryGraceMs <= 0 && iDistSq(px - h.x, py - h.y) < 8 * 8) {
+        if (s_roomEntryGraceMs <= 0 && s_grapplePullMs <= 0 && s_lanceMs <= 0 && iDistSq(px - h.x, py - h.y) < 8 * 8) { // mid-grapple flight passes over lava / acid
             addStatus(s_player, Data::StatusEffectId::burning, 3000);
             if (shouldDmg) {
                 damagePlayer(1);
@@ -831,7 +831,7 @@ static void worldUpdate(int dt) {
     if (s_spikePinnedMs > 0) s_spikePinnedMs = std::max(0, s_spikePinnedMs - dt);
     for (int i = 0; i < s_wSpikeCount; i++) {
         WorldSpike& s = s_wSpikes[i];
-        bool onGrate = s_roomEntryGraceMs <= 0 && s_player.dodgeMs <= 0 && iDistSq(px - s.x, py - s.y) < 10 * 10;
+        bool onGrate = s_roomEntryGraceMs <= 0 && s_player.dodgeMs <= 0 && s_grapplePullMs <= 0 && iDistSq(px - s.x, py - s.y) < 10 * 10;
         auto stab = [&](int pinMs) {
             if (hasStatus(s_player, StatusId::giant)) return;
             Ach::recordSpikeStab();
@@ -982,6 +982,87 @@ static bool worldUpdateWeather(int dt) {
 // ---------------------------------------------------------------------------------------------
 // Rendering (top-screen sprites)
 // ---------------------------------------------------------------------------------------------
+// Wandering Eye: nearest closed hidden room (BFS over opened passages), otherwise the floor's boss room.
+// Returns false when there is nothing to point at; dirOut is 0 north, 1 south, 2 east, 3 west.
+static bool worldFindEyeGoal(int gx, int gy, int& dirOut, bool& wallOut, int& nextGx, int& nextGy) {
+    static const int8_t kDx[4] = { 0, 0, 1, -1 };
+    static const int8_t kDy[4] = { -1, 1, 0, 0 };
+    auto conn = [](const RoomData& r, int i) { return i == 0 ? r.connN : i == 1 ? r.connS : i == 2 ? r.connE : r.connW; };
+    auto sec = [](const RoomData& r, int i) { return i == 0 ? r.secretN : i == 1 ? r.secretS : i == 2 ? r.secretE : r.secretW; };
+    auto closedSecret = [&](const RoomData& r) -> int {
+        if (r.type == RoomType::secret || r.secretRevealed || r.anvilWall) return -1;
+        for (int i = 0; i < 4; i++) if (sec(r, i)) return i;
+        return -1;
+    };
+    struct Node { int8_t gx, gy, first, nx, ny; };
+    for (int pass = 0; pass < 2; pass++) {
+        bool seen[GRID_SIZE][GRID_SIZE] = {};
+        Node queue[GRID_SIZE * GRID_SIZE];
+        int qn = 0;
+        queue[qn++] = { (int8_t)gx, (int8_t)gy, -1, 0, 0 };
+        seen[gy][gx] = true;
+        for (int qi = 0; qi < qn; qi++) {
+            const Node cur = queue[qi];
+            const RoomData& r = s_floor.rooms[cur.gy][cur.gx];
+            const bool goal = pass == 0 ? closedSecret(r) >= 0 : r.type == RoomType::boss;
+            if (goal) {
+                if (pass == 0 && cur.first < 0) { dirOut = closedSecret(r); wallOut = true; return true; }
+                if (cur.first < 0) return false;
+                dirOut = cur.first; wallOut = false; nextGx = cur.nx; nextGy = cur.ny;
+                return true;
+            }
+            for (int i = 0; i < 4; i++) {
+                if (!(conn(r, i) || (sec(r, i) && r.secretRevealed))) continue;
+                const int nx = cur.gx + kDx[i], ny = cur.gy + kDy[i];
+                if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE || seen[ny][nx] || !s_floor.rooms[ny][nx].exists) continue;
+                seen[ny][nx] = true;
+                queue[qn++] = { (int8_t)nx, (int8_t)ny, (int8_t)(cur.first < 0 ? i : cur.first), (int8_t)(cur.first < 0 ? nx : cur.nx), (int8_t)(cur.first < 0 ? ny : cur.ny) };
+            }
+        }
+    }
+    return false;
+}
+
+// Soft purple glowing trail on the floor from the holder of a Wandering Eye towards the exit (or cracked wall) of the route
+static void worldRenderEyeTrail(int camX, int camY) {
+    if (curRoom().isTutorial || s_player.activeSlot < 0 || s_player.activeSlot >= MAX_INV_SLOTS) return;
+    const InventoryItem& held = s_player.inventory[s_player.activeSlot];
+    if (held.empty() || std::string_view(held.id) != "wandering_eye") return;
+    RoomData& r = curRoom();
+    int dir = 0, nextGx = -1, nextGy = -1;
+    bool wall = false;
+    if (!worldFindEyeGoal(s_player.gx, s_player.gy, dir, wall, nextGx, nextGy)) return;
+    const int roomW = r.widthTiles * TILE_SIZE, roomH = r.heightTiles * TILE_SIZE;
+    // Stops just inside the floor so the trail never draws over the wall row
+    int tx = dir == 2 ? roomW - 20 : dir == 3 ? 20 : roomW / 2;
+    int ty = dir == 1 ? roomH - 20 : dir == 0 ? 20 : roomH / 2;
+    if (!wall) {
+        // Hallway rooms can have several doors on one side: prefer the one that leads to the next room on the route
+        int pick = -1;
+        for (int i = 0; i < r.hallwayDoorCount && pick < 0; i++) {
+            if (r.hallwayDoors[i].targetGx == nextGx && r.hallwayDoors[i].targetGy == nextGy) pick = i;
+        }
+        for (int i = 0; i < r.hallwayDoorCount && pick < 0; i++) {
+            if (r.hallwayDoors[i].dir == dir) pick = i;
+        }
+        if (pick >= 0) { tx = r.hallwayDoors[pick].tx * TILE_SIZE + 8; ty = r.hallwayDoors[pick].ty * TILE_SIZE + 8; }
+    }
+    const int sx = toInt(s_player.xFx), sy = toInt(s_player.yFx);
+    const int dist = iSqrt32(iDistSq(tx - sx, ty - sy));
+    if (dist < 12) return;
+    const float ux = (float)(tx - sx) / (float)dist, uy = (float)(ty - sy) / (float)dist;
+    const float nowMs = (float)s_frame * (50.0f / 3.0f);
+    const int spacing = 14;
+    const int phase = (int)std::fmod(nowMs * 0.02f, (float)spacing);
+    int dots = 0;
+    for (int d = 16 + phase; d < dist && dots < 12; d += spacing) {
+        const int x = sx + (int)(ux * (float)d) - camX, y = sy + (int)(uy * (float)d) - camY;
+        if (x < -8 || x > 264 || y < -8 || y > 200) continue;
+        const float pulse = 0.6f + 0.4f * std::sin(nowMs * 0.006f - (float)d * 0.12f);
+        Gfx::g_renderer.drawTopGlow(x, y, 160, pulse > 0.8f ? 0xd8bfff : 0x8b5cf6);
+        dots++;
+    }
+}
 static void worldRenderHazardsAndSpikes(int camX, int camY) {
     if (curRoom().isTestRoom) {
         Gfx::g_renderer.drawTopItem(TEST_HEAL_PAD_X - camX, TEST_HEAL_PAD_Y - camY, Assets::findItemIcon("item_heart"));

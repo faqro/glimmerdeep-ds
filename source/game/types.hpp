@@ -101,6 +101,7 @@ struct EnemySpawn {
     int16_t burnMs = 0;
     int16_t burnTickMs = 0;
     int16_t bubbledMs = 0;
+    int16_t timeFrozenMs = 0; // Chrono Hourglass: frozen in place, no bubble, damage does not release it
     int32_t bubbleDriftVxFx = 0;
     int32_t bubbleDriftVyFx = 0;
     int16_t frozenMs = 0;
@@ -290,6 +291,7 @@ struct Projectile {
     uint8_t pal = 0;
     bool smallScale = false;
     bool bubbled = false;
+    int16_t frozenMs = 0; // Chrono Hourglass: enemy projectile hangs in place (still hurts on contact) until this runs out
     // Enemy-projectile extras (Phaser createEnemyProjectile opts); damage stays raw HP units while !fromPlayer
     int8_t shooterIdx = -1;
     bool burns = false;

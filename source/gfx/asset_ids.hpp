@@ -12,10 +12,10 @@ inline constexpr int ENV_BASE = 175;
 inline constexpr int TALL_BASE = 201; // 16x32 env objects (2 cells each)
 inline constexpr int BIG_BASE = 209;   // 32x32 env objects (4 cells each, TL TR BL BR)
 inline constexpr int HUD_BASE = 225;
-inline constexpr int ATLAS_CELLS = 233;
+inline constexpr int ATLAS_CELLS = 234;
 inline constexpr int ENEMY_COUNT = 37;
 inline constexpr int BOSS_COUNT = 7;
-inline constexpr int ITEM_ICON_COUNT = 72;
+inline constexpr int ITEM_ICON_COUNT = 72; // the Umbral Lance icon lives in the spare cell 233 after the HUD cells
 inline constexpr int PROJ_COUNT = 17;
 inline constexpr int ENV_COUNT = 26;
 inline constexpr int TALL_COUNT = 4;
@@ -113,6 +113,7 @@ inline int findItemIconScan(std::string_view key) {
     if (key == "item_lucky_backpack") return 122;
     if (key == "item_lunar_chakram") return 123;
     if (key == "item_meteor_whistle") return 124;
+    if (key == "item_umbral_lance") return 233;
     if (key == "item_moonblade") return 125;
     if (key == "item_moonmilk") return 126;
     if (key == "item_moth_crown") return 127;

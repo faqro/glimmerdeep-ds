@@ -199,6 +199,7 @@ static void enemyInitRuntime(EnemySpawn& e, int idx) {
     e.slowMs = e.windSlowMs = 0;
     e.burnMs = e.burnTickMs = 0;
     e.bubbledMs = 0;
+    e.timeFrozenMs = 0;
     e.bubbleDriftVxFx = e.bubbleDriftVyFx = 0;
     e.frozenMs = 0;
     e.iceHits = 0;
@@ -318,6 +319,8 @@ static void enemyProjBlockedByWall(RoomData& r, const Projectile& pr, int tx, in
     }
 }
 
+static void enemyProjContact(Projectile& pr, RoomData& r, int px, int py);
+
 ITCM_CODE static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
     int dt = s_eDt;
     if (pr.bubbled) return;
@@ -392,6 +395,11 @@ ITCM_CODE static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
         return;
     }
 
+    enemyProjContact(pr, r, px, py);
+}
+
+// Player / skeleton contact for an enemy projectile at (px, py); also used while the projectile hangs time-frozen
+static void enemyProjContact(Projectile& pr, RoomData& r, int px, int py) {
     int plx = toInt(s_player.xFx), ply = toInt(s_player.yFx);
     int distSq = iDistSq(plx - px, ply - py);
     if (s_player.statuses[(int)Data::StatusEffectId::starward].remainingMs > 0 && distSq < 15 * 15) {
@@ -413,7 +421,7 @@ ITCM_CODE static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
         if (pr.slimeSplatter) spawnSlimeSplatter(px, py, true);
         if (pr.sporeBurst) spawnEnemySporeBurst(px, py, pr.damage, pr.tint24);
         pr.active = false;
-        damagePlayer(pr.damage);
+        damagePlayer(pr.damage, false, true);
         return;
     }
     for (auto& sk : s_skeletons) {
@@ -582,6 +590,11 @@ static void enemyStep(RoomData& r, int idx, int dt) {
             e.velYQ = e.bubbleDriftVyFx * 60;
             return;
         }
+    }
+
+    if (e.timeFrozenMs > 0) {
+        e.timeFrozenMs = (int16_t)std::max(0, e.timeFrozenMs - dt);
+        return;
     }
 
     int pm = e.slowMs > 0 ? 500 : 1000;
@@ -927,6 +940,7 @@ static int updateRoomEnemies(RoomData& r) {
 
 static uint32_t enemyTintFor(const EnemySpawn& e, int di) {
     if (di == EI("tutorial_dummy")) return 0xd4a373;
+    if (e.timeFrozenMs > 0) return 0x9bdcff;
     if (e.windupMs > 0) {
         switch (di) {
             case EI("cave_crawler"): return 0x6ef3ff;
