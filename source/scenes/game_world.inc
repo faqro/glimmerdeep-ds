@@ -493,10 +493,7 @@ static void triggerEventAltar(RoomData& r) {
 
 // Fully restores the held item's durability. The anvil can only be used once per room.
 static void worldUseAnvil(RoomData& r) {
-    if (r.anvilUsed) {
-        showToast("The anvil has already been used", Gfx::COL_GRAY);
-        return;
-    }
+    if (r.anvilUsed) return;
     InventoryItem& item = s_player.inventory[s_player.activeSlot];
     if (item.empty()) {
         showToast("Hold an item to repair it", Gfx::COL_YELLOW);
@@ -693,8 +690,8 @@ static void worldBuildPrompt(char* out, size_t cap) {
         std::snprintf(out, cap, "A: Inspect Altar");
         return;
     }
-    if (r.type == RoomType::anvil && iDistSq(px - 88, py - 84) < 32 * 32) {
-        std::snprintf(out, cap, "%s", r.anvilUsed ? "Anvil already used" : "A: Repair held item at Anvil");
+    if (r.type == RoomType::anvil && !r.anvilUsed && iDistSq(px - 88, py - 84) < 32 * 32) {
+        std::snprintf(out, cap, "A: Repair held item at Anvil");
         return;
     }
     if (r.type == RoomType::boss && r.bossDefeated &&

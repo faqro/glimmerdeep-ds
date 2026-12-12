@@ -122,6 +122,8 @@ static int s_cometTrailAccumMs = 0;
 static int s_lanceMs = 0;
 static int16_t s_lanceAngle = 0;
 static int s_lanceStabMs = 0;
+static int s_lanceSlot = 0;
+static bool s_lanceDurabilityPaid = false;
 static uint16_t s_lanceHitMask = 0, s_lanceImpaleMask = 0;
 
 static constexpr int MAX_SKELETONS = 4;
@@ -1131,6 +1133,15 @@ static void endLanceCharge(bool grantInvuln) {
     s_lanceHitMask = s_lanceImpaleMask = 0;
 }
 
+// The lance only loses durability on its first enemy hit of a charge, or on every charge while a Tiny Comet is held
+static void spendLanceDurability() {
+    if (s_lanceDurabilityPaid) return;
+    const auto& slot = s_player.inventory[s_lanceSlot];
+    if (slot.empty() || std::string_view(slot.id) != "umbral_lance") return;
+    s_lanceDurabilityPaid = true;
+    wConsumeUse(s_lanceSlot);
+}
+
 static bool tryLanceCharge(int16_t ang) {
     if (s_player.attackCooldownMs > 0 || s_player.dodgeMs > 0) return false;
     const int slotIdx = s_player.activeSlot;
@@ -1166,7 +1177,9 @@ static bool tryLanceCharge(int16_t ang) {
         redrawSubScreen();
     }
     triggerShake(260, 2);
-    wConsumeUse(slotIdx);
+    s_lanceSlot = slotIdx;
+    s_lanceDurabilityPaid = false;
+    if (cometIdx >= 0) spendLanceDurability();
     return true;
 }
 
@@ -1191,6 +1204,7 @@ static void updateLanceCharge(RoomData& r, int dt) {
         if (u >= 2 && u <= 44 && av <= (e.isBoss ? 14 : 8)) {
             // Directly in front: skewered. Regular enemies are carried on the tip and keep being stabbed; bosses just take the hit
             s_lanceHitMask |= (uint16_t)(1u << i);
+            spendLanceDurability();
             spawnBurst(e.x, e.y, 0xc4a1ff, 6);
             wDamage(r, e, w->damageQ4, ((int)a) & 0x7FFF, true);
             if (!e.isBoss && e.alive) s_lanceImpaleMask |= (uint16_t)(1u << i);
@@ -1198,6 +1212,7 @@ static void updateLanceCharge(RoomData& r, int dt) {
         } else if (u >= -4 && u <= 46 && av <= (e.isBoss ? 30 : 24)) {
             // Slightly off to one side: thrown out in that direction
             s_lanceHitMask |= (uint16_t)(1u << i);
+            spendLanceDurability();
             spawnBurst(e.x, e.y, 0xc4a1ff, 4);
             const int16_t sideA = (int16_t)(a + (v > 0 ? 4096 : -4096));
             wDamage(r, e, 4, ((int)sideA) & 0x7FFF, true);

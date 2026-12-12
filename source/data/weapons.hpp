@@ -90,7 +90,7 @@ inline constexpr std::array<WeaponDef, 40> WEAPONS = {{
     { "celestial_scepter", "Celestial Scepter", Rarity::super_rare, "4 dmg homing shock bolts", WeaponStyle::homing_staff, 16, 10, 360, 260, 0, 265, "item_celestial_scepter", 0x7fcd, 52, true },
     { "eclipse_bow", "Eclipse Bow", Rarity::super_rare, "3x 3-dmg spread", WeaponStyle::fan_spread, 12, 12, 380, 260, 0, 260, "item_eclipse_bow", 0x591f, 48, true },
     { "shugorons_horn", "Shugoron's Horn", Rarity::secret, "12 dmg strike + 5 dmg chain lightning to all foes", WeaponStyle::lightning_horn, 48, 7, 480, 38, 0, 0, "item_shugorons_horn", 0x12df, 0, false },
-    { "umbral_lance", "Umbral Lance", Rarity::super_rare, "Charge through foes (replaces dash)", WeaponStyle::lance_charge, 16, 8, 500, 96, 1, 0, "item_umbral_lance", 0x7971, 0, false },
+    { "umbral_lance", "Umbral Lance", Rarity::super_rare, "Charge through foes (replaces dash)", WeaponStyle::lance_charge, 16, 10, 500, 96, 1, 0, "item_umbral_lance", 0x7971, 0, false },
     { "black_staff", "Black Staff", Rarity::secret, "Raises up to 4 skeletons that follow you (7 uses)", WeaponStyle::necromancy_staff, 8, 7, 450, 220, 0, 0, "item_black_staff", 0x7e18, 0, false },
     { "haunters_eye", "Haunter's Eye", Rarity::secret, "Hold to fire burning light beam (15s total)", WeaponStyle::beam_prism, 12, 150, 0, 320, 0, 0, "item_haunters_eye", 0x12df, 0, false },
 }};
