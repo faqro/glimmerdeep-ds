@@ -49,7 +49,8 @@ struct LeaderboardEntry {
     uint32_t kills = 0;
 };
 
-constexpr int LEADERBOARD_MAX = 10;
+constexpr int LEADERBOARD_MAX = 15;
+constexpr int LEGACY_LEADERBOARD_MAX = 10; // board size in saves up to v8
 
 // Leaderboard names are arcade-style initials: NAME_LEN characters of 5 bits each packed into a uint16 (0 = unnamed, shown as "---").
 // Alphabet: index 0 = space, 1..26 = A..Z, then . - ! ? *
@@ -127,33 +128,62 @@ struct RunEntry {
     uint8_t easy = 0;      // 1 = Easy difficulty
 };
 
+// On-disk board entries (name included) are bit-packed so 45 of them still fit the 512-byte cartridge EEPROM. Values saturate at the field maximum.
+struct __attribute__((packed)) PackedBoardEntry {
+    uint64_t centis : 21; // clear time in 1/100 s
+    uint64_t kills : 12;
+    uint64_t name : 15;
+};
+struct __attribute__((packed)) PackedRunEntry {
+    uint64_t levels : 3;
+    uint64_t rooms : 10;
+    uint64_t kills : 12;
+    uint64_t easy : 1;
+    uint64_t name : 15;
+};
+static_assert(sizeof(PackedBoardEntry) == 6 && sizeof(PackedRunEntry) == 6, "packed entries must be 6 bytes");
+
+inline PackedBoardEntry packBoardEntry(uint32_t elapsedMs, uint32_t kills, uint16_t name) {
+    PackedBoardEntry p{};
+    uint32_t cs = elapsedMs / 10;
+    p.centis = cs > 0x1FFFFFu ? 0x1FFFFFu : cs;
+    p.kills = kills > 0xFFFu ? 0xFFFu : kills;
+    p.name = name;
+    return p;
+}
+inline PackedRunEntry packRunEntry(const RunEntry& e, uint16_t name) {
+    PackedRunEntry p{};
+    p.levels = e.levels > 7 ? 7 : e.levels;
+    p.rooms = e.rooms > 0x3FFu ? 0x3FFu : e.rooms;
+    p.kills = e.kills > 0xFFFu ? 0xFFFu : e.kills;
+    p.easy = e.easy ? 1 : 0;
+    p.name = name;
+    return p;
+}
+
 // Normal and Easy keep separate leaderboards
 enum class BoardDifficulty : uint8_t { normal = 0, easy };
 
 struct SaveData {
     uint32_t magic = 0x474C4D52; // "GLMR"
-    uint16_t version = 8;
+    uint16_t version = 9;
     GameSettings settings;
     JournalSave journal;
     // Everything below is absent from v3 saves
     NyarHistorySave nyar;
-    LeaderboardEntry leaderboard[LEADERBOARD_MAX]; // Normal
+    PackedBoardEntry leaderboard[LEADERBOARD_MAX]; // Normal
     uint8_t leaderboardCount = 0;
     // Everything below is absent from v4 saves
-    LeaderboardEntry leaderboardEasy[LEADERBOARD_MAX];
+    PackedBoardEntry leaderboardEasy[LEADERBOARD_MAX];
     uint8_t leaderboardEasyCount = 0;
     uint16_t runsCompletedEasy = 0;
     // Everything below is absent from v5 saves
-    RunEntry allRuns[LEADERBOARD_MAX];
+    PackedRunEntry allRuns[LEADERBOARD_MAX];
     uint8_t allRunsCount = 0;
     // Everything below is absent from v6 saves
     uint32_t achievements = 0; // bit per Ach::Id
     uint16_t totalDeaths = 0;
     uint16_t spikeStabs = 0;
-    // Everything below is absent from v7 saves
-    uint16_t leaderboardNames[LEADERBOARD_MAX] = {};
-    uint16_t leaderboardEasyNames[LEADERBOARD_MAX] = {};
-    uint16_t allRunsNames[LEADERBOARD_MAX] = {};
     uint32_t checksum = 0;
 };
 
@@ -175,21 +205,34 @@ public:
 
     // Solo speedrun victories, fastest first (local replacement for the Steam leaderboard)
     int leaderboardCount(BoardDifficulty d) const { return d == BoardDifficulty::easy ? data_.leaderboardEasyCount : data_.leaderboardCount; }
-    const LeaderboardEntry& leaderboardEntry(BoardDifficulty d, int i) const {
-        return d == BoardDifficulty::easy ? data_.leaderboardEasy[i] : data_.leaderboard[i];
+    LeaderboardEntry leaderboardEntry(BoardDifficulty d, int i) const {
+        const PackedBoardEntry& p = d == BoardDifficulty::easy ? data_.leaderboardEasy[i] : data_.leaderboard[i];
+        return { (uint32_t)p.centis * 10u, (uint32_t)p.kills };
     }
     void addLeaderboardEntry(BoardDifficulty d, uint32_t elapsedMs, uint32_t kills, uint16_t name);
     uint16_t leaderboardName(BoardDifficulty d, int i) const {
-        return d == BoardDifficulty::easy ? data_.leaderboardEasyNames[i] : data_.leaderboardNames[i];
+        return (uint16_t)(d == BoardDifficulty::easy ? data_.leaderboardEasy[i].name : data_.leaderboard[i].name);
     }
     uint16_t& runsCompletedEasy() { return data_.runsCompletedEasy; }
     uint16_t runsCompletedEasy() const { return data_.runsCompletedEasy; }
 
     // "All Runs": furthest runs first (most floors completed, then most rooms completed). Returns the 0-based rank, or -1 if it didn't place.
     int allRunsCount() const { return data_.allRunsCount; }
-    const RunEntry& allRunsEntry(int i) const { return data_.allRuns[i]; }
-    uint16_t allRunsName(int i) const { return data_.allRunsNames[i]; }
+    RunEntry allRunsEntry(int i) const {
+        const PackedRunEntry& p = data_.allRuns[i];
+        RunEntry e;
+        e.levels = (uint8_t)p.levels;
+        e.rooms = (uint16_t)p.rooms;
+        e.kills = (uint16_t)p.kills;
+        e.easy = (uint8_t)p.easy;
+        return e;
+    }
+    uint16_t allRunsName(int i) const { return (uint16_t)data_.allRuns[i].name; }
     int addAllRunsEntry(const RunEntry& e, uint16_t name);
+    void removeAllRunsEntry(int i);
+    void removeLeaderboardEntry(BoardDifficulty d, int i);
+    bool leaderboardFull(BoardDifficulty d) const { return leaderboardCount(d) >= LEADERBOARD_MAX; }
+    bool allRunsFull() const { return data_.allRunsCount >= LEADERBOARD_MAX; }
 
     uint32_t& achievements() { return data_.achievements; }
     uint16_t& totalDeaths() { return data_.totalDeaths; }

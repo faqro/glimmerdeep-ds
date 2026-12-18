@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
+#include "../core/save.hpp"
 
 enum class SceneId : uint8_t {
     menu = 0,
@@ -51,6 +53,14 @@ public:
     void finishNameEntry(uint16_t name, bool skip);
     bool lastRunEntered() const { return lastRunEntered_; }
     int lastRunRank() const { return lastRunRank_; }
+    // Text like "RECORD: 12:34.56" for the name-entry / game-over screens (fastest clear on this difficulty, or furthest run on defeat)
+    void recordLine(bool victory, char* out, size_t n) const;
+    // Set while the leaderboard scene is asking the player to free a slot on a full board for the run being recorded
+    enum class PickTarget : uint8_t { none = 0, board, allRuns };
+    PickTarget pickTarget() const { return pickTarget_; }
+    // deleted = an entry was removed, so the pending run can be recorded; false = don't record it on this board
+    void pickResolved(bool deleted);
+    BoardDifficulty currentBoard() const { return difficulty_ == Difficulty::easy ? BoardDifficulty::easy : BoardDifficulty::normal; }
     // Chosen on the PLAY prompt; stays in effect for the tutorial and the run that follows it
     Difficulty difficulty() const { return difficulty_; }
     void setDifficulty(Difficulty d) { difficulty_ = d; }
@@ -65,6 +75,10 @@ private:
     bool lastRunEntered_ = false;
     int lastRunRank_ = -1;
     int recordAllRuns(uint16_t name);
+    void advanceRecording();
+    PickTarget pickTarget_ = PickTarget::none;
+    uint16_t recName_ = 0;
+    int recStage_ = 0; // 0 = speedrun board, 1 = ALL RUNS, 2 = done
 };
 
 extern SceneManager g_scenes;

@@ -64,6 +64,10 @@ void gameoverSceneEnter() {
     if (s_canEnter) {
         std::snprintf(buf, sizeof(buf), "Floors Cleared: %d  Rooms: %d", r.levelsCompleted, r.roomsCompleted);
         Gfx::drawTextCentered(false, 17, buf, Gfx::COL_MINT);
+        if (!s_entered) {
+            g_scenes.recordLine(false, buf, sizeof(buf));
+            Gfx::drawTextCentered(false, 19, buf, Gfx::COL_YELLOW);
+        }
     }
     if (s_entered) {
         const int rank = g_scenes.lastRunRank();

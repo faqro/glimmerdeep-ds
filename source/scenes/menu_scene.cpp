@@ -58,23 +58,78 @@ void SceneManager::beginNameEntry(bool victory) {
 }
 
 void SceneManager::finishNameEntry(uint16_t name, bool skip) {
+    recName_ = name;
+    // A victory is always offered for the speedrun board first (skipping the prompt just leaves it anonymous); then every recorded run goes on ALL RUNS
     if (nameEntryVictory_) {
-        // A victory is always recorded; skipping the prompt just leaves it anonymous
-        const RunResult& res = lastResult_;
-        const BoardDifficulty board = difficulty_ == Difficulty::easy ? BoardDifficulty::easy : BoardDifficulty::normal;
-        g_save.addLeaderboardEntry(board, res.elapsedMs, res.kills, name);
-        lastRunRank_ = recordAllRuns(name);
-        lastRunEntered_ = true;
-        g_save.persist();
-        start(SceneId::credits);
+        recStage_ = 0;
+    } else if (skip) {
+        start(SceneId::gameover);
         return;
+    } else {
+        recStage_ = 1;
     }
-    if (!skip) {
-        lastRunRank_ = recordAllRuns(name);
+    advanceRecording();
+}
+
+// Records the pending run one board at a time. A full board stops here and hands over to the leaderboard scene's pick mode,
+// which calls back through pickResolved() once the player deleted an entry (or gave up on this board).
+void SceneManager::advanceRecording() {
+    const BoardDifficulty board = difficulty_ == Difficulty::easy ? BoardDifficulty::easy : BoardDifficulty::normal;
+    if (recStage_ == 0) {
+        if (g_save.leaderboardFull(board)) {
+            pickTarget_ = PickTarget::board;
+            start(SceneId::leaderboard);
+            return;
+        }
+        g_save.addLeaderboardEntry(board, lastResult_.elapsedMs, lastResult_.kills, recName_);
+        recStage_ = 1;
+    }
+    if (recStage_ == 1) {
+        if (g_save.allRunsFull()) {
+            pickTarget_ = PickTarget::allRuns;
+            start(SceneId::leaderboard);
+            return;
+        }
+        lastRunRank_ = recordAllRuns(recName_);
         lastRunEntered_ = true;
-        g_save.persist();
+        recStage_ = 2;
     }
-    start(SceneId::gameover);
+    g_save.persist();
+    start(nameEntryVictory_ ? SceneId::credits : SceneId::gameover);
+}
+
+void SceneManager::pickResolved(bool deleted) {
+    const BoardDifficulty board = difficulty_ == Difficulty::easy ? BoardDifficulty::easy : BoardDifficulty::normal;
+    pickTarget_ = PickTarget::none;
+    if (recStage_ == 0) {
+        if (deleted) g_save.addLeaderboardEntry(board, lastResult_.elapsedMs, lastResult_.kills, recName_);
+        recStage_ = 1;
+    } else {
+        if (deleted) {
+            lastRunRank_ = recordAllRuns(recName_);
+            lastRunEntered_ = true;
+        }
+        recStage_ = 2;
+    }
+    advanceRecording();
+}
+
+void SceneManager::recordLine(bool victory, char* out, size_t n) const {
+    if (victory) {
+        const BoardDifficulty board = difficulty_ == Difficulty::easy ? BoardDifficulty::easy : BoardDifficulty::normal;
+        if (g_save.leaderboardCount(board) == 0) {
+            std::snprintf(out, n, "RECORD: NONE YET");
+            return;
+        }
+        const uint32_t cs = g_save.leaderboardEntry(board, 0).elapsedMs / 10;
+        const uint32_t sec = cs / 100;
+        std::snprintf(out, n, "RECORD: %02lu:%02lu.%02lu", (unsigned long)(sec / 60), (unsigned long)(sec % 60), (unsigned long)(cs % 100));
+    } else if (g_save.allRunsCount() == 0) {
+        std::snprintf(out, n, "RECORD: NONE YET");
+    } else {
+        const RunEntry& b = g_save.allRunsEntry(0);
+        std::snprintf(out, n, "RECORD: %u FLOORS, %u ROOMS", (unsigned)b.levels, (unsigned)b.rooms);
+    }
 }
 
 void SceneManager::finishRun(const RunResult& res) {

@@ -55,6 +55,9 @@ void drawTop() {
         std::snprintf(buf, sizeof(buf), "Floors Cleared: %d  Rooms: %d", r.levelsCompleted, r.roomsCompleted);
         Gfx::drawTextCentered(false, 5, buf, Gfx::COL_YELLOW);
     }
+    char rec[40];
+    g_scenes.recordLine(s_victory, rec, sizeof(rec));
+    Gfx::drawTextCentered(false, 7, rec, Gfx::COL_MINT);
     Gfx::drawTextCentered(false, 9, "ENTER YOUR NAME", Gfx::COL_WHITE);
 
     char slots[NAME_LEN * 3 + 1];
