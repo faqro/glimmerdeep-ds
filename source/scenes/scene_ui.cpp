@@ -63,6 +63,8 @@ void drawTextRight(bool sub, int rightCol, int ty, const char* text, Gfx::TextCo
 }
 
 void drawButton(int tx, int ty, int w, const char* label, bool highlighted, Gfx::TextColor normal) {
+    // The text layer is separate from the UI layer: drop any previous label so a shorter one doesn't leave stale glyphs (DELETE + YES -> DYESTE)
+    Gfx::clearTextRect(true, tx, ty, w, 3);
     Gfx::g_renderer.fillSubRect(tx, ty, w, 3, highlighted ? Gfx::RT_UI_SLOT_SEL : Gfx::RT_UI_SLOT);
     int len = (int)std::strlen(label);
     Gfx::drawText(true, tx + (w - len) / 2, ty + 1, label, highlighted ? Gfx::COL_YELLOW : normal);

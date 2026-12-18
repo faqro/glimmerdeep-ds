@@ -207,6 +207,7 @@ static bool s_grappleWallHit = false;
 static int s_voidRiftMs = 0;
 static int s_voidRiftX = 0, s_voidRiftY = 0, s_voidRiftRadius = 15;
 static uint32_t s_frame = 0;
+static int s_bossSupplyMs = 0;
 static uint32_t s_lastSaveFrame = 0;
 // Phaser delta at 60 Hz averages 16.67 ms: the DS (60 fps frames) ticks timers with the same 17/17/16 cadence as enemies
 static inline int frameDtMs() { return (s_frame % 3 == 2) ? 16 : 17; }
@@ -1620,6 +1621,9 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
     for (auto& p : s_projs) p = Projectile{};
     for (auto& pt : s_parts) pt = Particle{};
     s_isTutorial = tutorial;
+    s_bossSupplyMs = 0;
+    s_timeWarpMs = 0;
+    s_warpVig = 0;
     s_paused = false;
     s_attackLatch = false;
     s_shopOpen = false;
@@ -2130,6 +2134,7 @@ void gameSceneUpdate() {
     if (r.isTestRoom) updateTestRoomEnemies(r);
     bossFrameUpdate(r, PROJ_DT);
     int aliveCount = updateRoomEnemies(r);
+    updateBossSupplyDrops(r, DT_MS);
 
     // Update summoned skeletons (Black Staff)
     {
@@ -2788,11 +2793,12 @@ void gameSceneRender() {
         }
     }
 
+    // Must be submitted before endFrame(): sprites added afterwards are never sorted/uploaded and never hidden again
+    drawTimeWarpVignette();
     Gfx::g_renderer.endFrame();
 
     // Top Screen Text HUD
     Gfx::clearText(false);
-    drawTimeWarpVignette();
     GameHud::drawTopText(hudView);
 
     // Puzzle plate numbers, tutorial / test-room labels (game_world.inc)

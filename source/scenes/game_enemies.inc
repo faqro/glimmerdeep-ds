@@ -271,6 +271,34 @@ static void killEnemy(RoomData& r, EnemySpawn& e) {
     }
 }
 
+// Boss fights on floors 1-6: every 7 s a common item drops if (items on the floor + items held) < 4 (Phaser updateBossSupplyDrops).
+static void updateBossSupplyDrops(RoomData& r, int dt) {
+    bool bossAlive = false;
+    for (int i = 0; i < r.enemyCount; i++) {
+        if (r.enemies[i].alive && r.enemies[i].isBoss) bossAlive = true;
+    }
+    if (r.type != RoomType::boss || s_floor.levelIndex > 5 || r.bossDefeated || !bossAlive || s_isTutorial) {
+        s_bossSupplyMs = 0;
+        return;
+    }
+    s_bossSupplyMs += dt;
+    if (s_bossSupplyMs < 7000) return;
+    s_bossSupplyMs -= 7000;
+    int total = 0;
+    for (int i = 0; i < r.lootCount; i++) {
+        if (!r.loot[i].collected && r.loot[i].kind == LootKind::item) total++;
+    }
+    for (int i = 0; i < MAX_INV_SLOTS; i++) {
+        if (!s_player.inventory[i].empty()) total++;
+    }
+    if (total >= 4) return;
+    SeededRandom rng(s_eRng ^ (uint32_t)(s_frame * 2246822519u) ^ (uint32_t)s_eTimeMs);
+    const int x = 40 + (int)(eRand() % 97u);
+    const int y = 40 + (int)(eRand() % 97u);
+    enemyAddLoot(r, LootKind::item, x, y, rollBossSupplyItemId(rng), 1);
+    g_audio.playSfx(SfxId::pickup);
+}
+
 static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng, bool melee) {
     if (!e.alive) return;
     if (e.spawnInMs > 0) return;
@@ -776,7 +804,7 @@ static void enemyStep(RoomData& r, int idx, int dt) {
                 for (double off : { -0.26, 0.0, 0.26 }) {
                     EProj o; o.tex = "proj_needle"; o.rot = true; o.life = 1700;
                     o.fx = (int)Data::StatusEffectId::sluggish; o.fxMs = 2500;
-                    spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + RB(off)), 125, dmg, 0xc084fc, false, o);
+                    spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + RB(off)), 90, 1, 0xc084fc, false, o);
                 }
             }
         }

@@ -175,6 +175,26 @@ const char* rollSecretChestItemId(SeededRandom& rng) {
     return rollRandomItemId(rng, true);
 }
 
+// Common-rarity item dropped periodically during boss fights (floors 1-6); Phaser rollBossSupplyItemId
+const char* rollBossSupplyItemId(SeededRandom& rng) {
+    const char* pool[MAX_POOL];
+    int count = 0;
+    auto excluded = [](const char* id) {
+        std::string_view v(id);
+        return v == "lucky_acorn" || v == "heartdew_potion" || v == "star_bomb";
+    };
+    for (const auto& c : Data::CONSUMABLES) {
+        if (!c.merchantOnly && c.rarity == Data::Rarity::common && !excluded(c.id) && count < MAX_POOL) pool[count++] = c.id;
+    }
+    for (const auto& a : Data::ARTIFACTS) {
+        if (!a.merchantOnly && a.rarity == Data::Rarity::common && !excluded(a.id) && count < MAX_POOL) pool[count++] = a.id;
+    }
+    for (const auto& w : Data::WEAPONS) {
+        if (std::string_view(w.id) != "moonblade" && !w.merchantOnly && w.rarity == Data::Rarity::common && !excluded(w.id) && count < MAX_POOL) pool[count++] = w.id;
+    }
+    if (count == 0) return rollRandomItemId(rng, true);
+    return pool[(int)(rng.next() * (double)count)];
+}
 const char* rollBossCombatItemId(SeededRandom& rng) {
     constexpr uint8_t allowed = (1u << (int)Data::Rarity::common) | (1u << (int)Data::Rarity::uncommon) | (1u << (int)Data::Rarity::rare);
     struct Entry { const char* id; uint8_t weight; };

@@ -42,6 +42,7 @@ bool hasAnyArtifact(const PlayerState& p, const char* artifactId);
 const char* rollItemIdByRarities(SeededRandom& rng, uint8_t rarityMask, bool includeWeapons = true);
 const char* rollSecretChestItemId(SeededRandom& rng);
 const char* rollBossCombatItemId(SeededRandom& rng);
+const char* rollBossSupplyItemId(SeededRandom& rng);
 const char* pickSuperRareMerchantId(SeededRandom& rng);
 bool hasSuperRareMerchantItems();
 // DungeonGenerator.generateMerchantStock (RNG call order preserved).
