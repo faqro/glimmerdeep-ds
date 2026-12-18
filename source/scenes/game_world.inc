@@ -25,6 +25,9 @@ static bool worldHasStartPlatform(const RoomData& r) {
 }
 static int worldStartPlatformX() { return s_floor.levelIndex == 6 ? 64 : 88; }
 static int worldStartPlatformY() { return s_floor.levelIndex == 6 ? 72 : 88; }
+// Floor 7 chest chambers: a healing shrine beside the chest (also available while enemies live).
+static bool worldChamberShrine(const RoomData& r) { return r.chamberShrine && !r.isTutorial && !r.isTestRoom; }
+static int worldChamberShrineY(const RoomData& r) { return r.gy == 0 ? 52 : 124; }
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -545,6 +548,7 @@ static bool worldInteract() {
         bool hasShrine = (r.type == RoomType::healing) || (r.type == RoomType::merchant && tutShop) || worldHasStartPlatform(r);
         int sx = tutShop ? 116 : 88, sy = tutShop ? 108 : 84;
         if (worldHasStartPlatform(r)) { sx = worldStartPlatformX(); sy = worldStartPlatformY() - 4; }
+        if (worldChamberShrine(r)) { hasShrine = true; sx = 140; sy = worldChamberShrineY(r); }
         if (hasShrine && !r.healingUsed && iDistSq(px - sx, py - sy) < 32 * 32) {
             r.healingUsed = true;
             int heal = modIs(Data::LevelModifierId::lunar_bloom) ? 6 : 4;
@@ -692,6 +696,7 @@ static void worldBuildPrompt(char* out, size_t cap) {
         bool hasShrine = (r.type == RoomType::healing) || (r.type == RoomType::merchant && tutShop) || worldHasStartPlatform(r);
         int sx = tutShop ? 116 : 88, sy = tutShop ? 108 : 84;
         if (worldHasStartPlatform(r)) { sx = worldStartPlatformX(); sy = worldStartPlatformY() - 4; }
+        if (worldChamberShrine(r)) { hasShrine = true; sx = 140; sy = worldChamberShrineY(r); }
         if (hasShrine && iDistSq(px - sx, py - sy) < 32 * 32 && !r.healingUsed) {
             std::snprintf(out, cap, "A: Drink from Healing Shrine");
             return;
@@ -1127,6 +1132,9 @@ static void worldRenderNpcs(int camX, int camY) {
     } else if (r.type == RoomType::anvil) {
         if (r.anvilUsed) Gfx::g_renderer.drawTopEnvBlend(88 - camX, 84 - camY, a.anvil);
         else Gfx::g_renderer.drawTopEnv(88 - camX, 84 - camY, a.anvil);
+    }
+    if (worldChamberShrine(r)) {
+        Gfx::g_renderer.drawTopStone(140 - camX, worldChamberShrineY(r) - camY, false, s_floor.levelIndex, r.healingUsed);
     }
     if (r.type == RoomType::boss && r.bossDefeated) {
         int16_t ang = (int16_t)(((((s_fxClockMs * 24u) / 25u) % 4000u) * 8192u) / 1000u);

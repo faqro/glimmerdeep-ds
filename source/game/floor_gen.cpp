@@ -592,6 +592,8 @@ void generateLevel7(FloorData& out, int levelIndex, uint32_t floorSeed, SeededRa
         }
 
         if (assigned != RoomType::merchant) {
+            room.chamberShrine = true;
+            room.healingUsed = false;
             const char* chestItemId;
             constexpr uint8_t rareMask = rarityBit(Data::Rarity::rare) | rarityBit(Data::Rarity::super_rare);
             if (chestIdx == necroChestIdx) {
