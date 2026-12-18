@@ -150,6 +150,14 @@ public:
     void drawTopSpawnCircle(int x, int y, int radiusQ4);
     // Flat-coloured floor ellipse (boss entrances): the 32x32 disc cell in an exact colour (tint slot), radii in 1/16 px (16..512), blend = 50% over the floor.
     void drawTopFloorDisc(int x, int y, int rxQ4, int ryQ4, uint32_t rgb24, bool blend, int depth);
+    // Start-room stone slab of floors 2-6 (levelIndex 1..5); x,y = centre of its top face, the front face and steps hang below it, with steps on the sides too
+    void drawTopSpawnPlatform(int x, int y, int levelIndex);
+    // Floor-themed replacement of the mushroom prop on floors 2-6 (levelIndex 1..5), same size and depth as the mushroom
+    void drawTopDeco(int x, int y, int levelIndex);
+    // Merchant 0..4 (Mimi, Bram, Odette, Gus, Pip): only the current room's merchant is baked, re-baked when a different one is drawn; envIdx = obj_merchant (depth)
+    void drawTopMerchant(int x, int y, int envIdx, int merchantId);
+    // Floor-themed healing shrine / event altar (levelIndex 0..6, clamped); dim = used (50% blend)
+    void drawTopStone(int x, int y, bool altar, int levelIndex, bool dim);
     // Hazard crust: 1px edge lines of a lava/acid tile (mask bits: 1 top, 2 bottom, 4 left, 8 right = edges NOT shared
     // with another hazard tile). x,y = tile centre.
     void drawTopRim(int x, int y, int edgeMask, bool acid);
@@ -205,6 +213,16 @@ private:
     int nyarBodyFrame_[2] = {-1, -1};
     uint16_t* vramNyarBlob_ = nullptr;
     uint16_t* vramSpawnCircle_ = nullptr;
+    int platformLevel_ = -1;
+    int decoLevel_ = -1;
+    int merchantBaked_ = -1;
+    bool merchantPalDirty_ = false;
+    int stoneLevel_[2] = { -1, -1 };
+    uint32_t stonePal_[10] = {};
+    bool stonePalDirty_ = false;
+    uint16_t platformPal_[10] = {};
+    bool platformPalDirty_ = false;
+    bool decoPalDirty_ = false;
     uint32_t partKey_[PART_SLOTS] = {};
     uint32_t partLastUse_[PART_SLOTS] = {};
     bool partDirty_ = false;

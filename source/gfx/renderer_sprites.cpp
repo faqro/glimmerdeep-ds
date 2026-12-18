@@ -5,6 +5,11 @@
 #include "sprites_all.h"
 #include "sprites_bosses.h"
 #include "nyar_art.hpp"
+#include "spawn_platform.hpp"
+#include "deco_art.hpp"
+#include "themed_stone.hpp"
+#include "merchant_art.hpp"
+#include "../data/biomes.hpp"
 #include <algorithm>
 #include <cstdlib>
 
@@ -25,6 +30,14 @@ constexpr int SPAWN_PAL_BASE = 26;           // ext palette row 2, entries 26..2
 constexpr uint32_t BIG_OFF = 0x1D000;        // recomposed 32x32 env sprites (1024 B each)
 constexpr uint32_t PART_OFF = 0x1E000;       // particle_spark / particle_star cell copies, one per dynamic colour (2 x 12 x 256 B)
 constexpr int PART_PAL_BASE = 32;            // ext palette row 2, entries 32..43: the dynamic particle colours
+constexpr uint32_t PLATFORM_OFF = (uint32_t)Assets::BIG_BASE * 256; // start-room slab (2.3 KB) in the dead atlas BIG cells, shared with Nyarlathotep's second body slot (never on the same floor)
+constexpr uint32_t DECO_OFF = PLATFORM_OFF + 0x900; // floor decor prop of the current floor: one 16x16 cell after the platform sprites
+constexpr uint32_t STONE_OFF = PLATFORM_OFF + 0xA00; // shrine and altar of the current floor: two 16x32 sprites (512 B each) after the decor cell
+constexpr uint32_t MERCHANT_OFF = PLATFORM_OFF + 0xE00; // the current room's merchant: one 16x32 sprite (512 B) at the end of the same region
+constexpr int MERCHANT_PAL_BASE = 90;         // ext palette row 2, entries 90..96
+constexpr int STONE_PAL_BASE = 80;            // ext palette row 2, entries 80..89 (shared by the shrine and the altar of a floor)
+constexpr int DECO_PAL_BASE = 54;             // ext palette row 2, entries 54..59
+constexpr int PLATFORM_PAL_BASE = 44;       // ext palette row 2, entries 44..53
 constexpr int RIM_CELL_BASE = 388;           // 15 procedural hazard-rim cells (edge masks 1..15), see Renderer::init
 
 inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -185,9 +198,13 @@ ITCM_CODE int Renderer::tintSlot(uint32_t rgb24) {
 }
 
 void Renderer::flushTints() {
-    if (!tintDirty_ && !partDirty_) return;
+    if (!tintDirty_ && !partDirty_ && !platformPalDirty_ && !decoPalDirty_ && !stonePalDirty_ && !merchantPalDirty_) return;
     tintDirty_ = false;
     partDirty_ = false;
+    platformPalDirty_ = false;
+    decoPalDirty_ = false;
+    stonePalDirty_ = false;
+    merchantPalDirty_ = false;
     vramSetBankF(VRAM_F_LCD);
     for (int i = 0; i < TINT_SLOTS; i++) {
         if (tintKey_[i] == 0) continue;
@@ -199,6 +216,29 @@ void Renderer::flushTints() {
         const uint32_t c = partKey_[i];
         VRAM_F_EXT_SPR_PALETTE[2][PART_PAL_BASE + i] =
             (uint16_t)RGB15((((c >> 16) & 255) * 31 + 127) / 255, (((c >> 8) & 255) * 31 + 127) / 255, ((c & 255) * 31 + 127) / 255);
+    }
+    for (int i = 0; i < SPAWN_PLATFORM_COLORS; i++) VRAM_F_EXT_SPR_PALETTE[2][PLATFORM_PAL_BASE + i] = platformPal_[i];
+    if (decoLevel_ > 0) {
+        const DecoArt& a = DECO_ART[decoLevel_ - 1];
+        for (int i = 0; i < DECO_MAX_COLORS; i++) {
+            const uint32_t c = a.colors[i];
+            VRAM_F_EXT_SPR_PALETTE[2][DECO_PAL_BASE + i] =
+                (uint16_t)RGB15((((c >> 16) & 255) * 31 + 127) / 255, (((c >> 8) & 255) * 31 + 127) / 255, ((c & 255) * 31 + 127) / 255);
+        }
+    }
+    if (stoneLevel_[0] >= 0 || stoneLevel_[1] >= 0) {
+        for (int i = 0; i < STONE_COLORS; i++) {
+            const uint32_t c = stonePal_[i];
+            VRAM_F_EXT_SPR_PALETTE[2][STONE_PAL_BASE + i] =
+                (uint16_t)RGB15((((c >> 16) & 255) * 31 + 127) / 255, (((c >> 8) & 255) * 31 + 127) / 255, ((c & 255) * 31 + 127) / 255);
+        }
+    }
+    if (merchantBaked_ >= 0) {
+        for (int i = 0; i < MERCHANT_COLORS; i++) {
+            const uint32_t c = MERCHANT_ART[merchantBaked_].colors[i];
+            VRAM_F_EXT_SPR_PALETTE[2][MERCHANT_PAL_BASE + i] =
+                (uint16_t)RGB15((((c >> 16) & 255) * 31 + 127) / 255, (((c >> 8) & 255) * 31 + 127) / 255, ((c & 255) * 31 + 127) / 255);
+        }
     }
     vramSetBankF(VRAM_F_SPRITE_EXT_PALETTE);
 }
@@ -496,6 +536,7 @@ void Renderer::drawTopNyarBody(int x, int y, int frame, bool hitFlash) {
     const int slot = f & 1;
     if (nyarBodyFrame_[slot] != f) {
         loadNyar(vramNyarBody_[slot], NyarArt::BODY + f * 4096, 4096);
+        if (slot == 1) merchantBaked_ = -1;
         nyarBodyFrame_[slot] = f;
     }
     const uint16_t* base = vramNyarBody_[slot];
@@ -596,6 +637,120 @@ void Renderer::drawTopRim(int x, int y, int edgeMask, bool acid) {
     emit(x, y, SH16, vramAll_ + (RIM_CELL_BASE + edgeMask - 1) * 128, fx, (uint8_t)tintSlot(fx.tint), 1);
 }
 
+// Bakes the shrine or altar of the current floor (16x20 art centred in a 16x32 sprite) and its colours into ext palette row 2 entries
+// STONE_PAL_BASE.. (written by flushTints). Both kinds share a floor's palette, so a floor change re-bakes whichever kind is drawn.
+void Renderer::drawTopStone(int x, int y, bool altar, int levelIndex, bool dim) {
+    if (oamTopIdx_ >= 128) return;
+    const int lvl = std::max(0, std::min(levelIndex, 6));
+    const int k = altar ? 1 : 0;
+    if (stoneLevel_[k] != lvl) {
+        stoneLevel_[k] = lvl;
+        ThemedStone st;
+        const Data::BiomeDef& b = Data::BIOMES[lvl];
+        paintThemedStone(st, altar, b.floorDark15, b.floorLight15, b.wallTop15, b.accent15);
+        auto pix = [&](int px, int py) -> unsigned {
+            const int v = (px < STONE_W && py >= 6 && py < 6 + STONE_H) ? st.px[(py - 6) * STONE_W + px] : 0;
+            return v ? (unsigned)(STONE_PAL_BASE + v - 1) : 0u;
+        };
+        uint16_t* dst = (uint16_t*)((uint8_t*)SPRITE_GFX + STONE_OFF + k * 512);
+        for (int py = 0; py < 32; py++)
+            for (int px = 0; px < 16; px += 2)
+                dst[((py >> 3) * 2 + (px >> 3)) * 32 + (py & 7) * 4 + ((px & 7) >> 1)] = (uint16_t)(pix(px, py) | (pix(px + 1, py) << 8));
+        for (int i = 0; i < STONE_COLORS; i++) stonePal_[i] = st.pal[i];
+        stonePalDirty_ = true;
+    }
+    SpriteFx fx;
+    fx.blend = dim;
+    fx.depth = 6000;
+    emit(x, y, SHTALL, (const uint8_t*)SPRITE_GFX + STONE_OFF + k * 512, fx, 2, 1);
+}
+
+// Bakes the current floor's decor prop into one 16x16 cell (the 12x14 art centred in it like the other small sprites) and its colours into
+// ext palette row 2 entries DECO_PAL_BASE.. (written by flushTints).
+void Renderer::drawTopDeco(int x, int y, int levelIndex) {
+    if (levelIndex < 1 || levelIndex > 5) return;
+    if (decoLevel_ != levelIndex) {
+        decoLevel_ = levelIndex;
+        uint16_t* dst = (uint16_t*)((uint8_t*)SPRITE_GFX + DECO_OFF);
+        auto pix = [&](int px, int py) -> unsigned {
+            const int v = decoPixel(levelIndex, px - 2, py - 1);
+            return v ? (unsigned)(DECO_PAL_BASE + v - 1) : 0u;
+        };
+        for (int py = 0; py < 16; py++)
+            for (int px = 0; px < 16; px += 2)
+                dst[((py >> 3) * 2 + (px >> 3)) * 32 + (py & 7) * 4 + ((px & 7) >> 1)] = (uint16_t)(pix(px, py) | (pix(px + 1, py) << 8));
+        decoPalDirty_ = true;
+    }
+    SpriteFx fx;
+    fx.depth = 4000;
+    emit(x, y, SH16, (const uint8_t*)SPRITE_GFX + DECO_OFF, fx, 2, 1);
+}
+
+// Bakes the current room's merchant (the 16x15 art sits 5 px down in the 16x32 box, like the atlas' centred tall objects) and its colours
+// into ext palette row 2 entries MERCHANT_PAL_BASE.. (written by flushTints). The sprite shares the VRAM region with Nyarlathotep's second
+// body slot, so each invalidates the other's cache when it writes.
+void Renderer::drawTopMerchant(int x, int y, int envIdx, int merchantId) {
+    if (oamTopIdx_ >= 128) return;
+    const int id = clampi(merchantId, 0, MERCHANT_COUNT - 1);
+    if (merchantBaked_ != id) {
+        merchantBaked_ = id;
+        nyarBodyFrame_[1] = -1;
+        uint16_t* dst = (uint16_t*)((uint8_t*)SPRITE_GFX + MERCHANT_OFF);
+        auto pix = [&](int px, int py) -> unsigned {
+            const int v = merchantPixel(id, px, py - 5);
+            return v ? (unsigned)(MERCHANT_PAL_BASE + v - 1) : 0u;
+        };
+        for (int py = 0; py < 32; py++)
+            for (int px = 0; px < 16; px += 2)
+                dst[((py >> 3) * 2 + (px >> 3)) * 32 + (py & 7) * 4 + ((px & 7) >> 1)] = (uint16_t)(pix(px, py) | (pix(px + 1, py) << 8));
+        merchantPalDirty_ = true;
+    }
+    SpriteFx fx;
+    fx.depth = envDepth(envIdx, y);
+    emit(x, y, SHTALL, (const uint8_t*)SPRITE_GFX + MERCHANT_OFF, fx, 2, 1);
+}
+
+// Bakes the slab of a floor into the dead atlas BIG cells of sprite VRAM and its 10 colours into ext palette row 2 entries
+// PLATFORM_PAL_BASE.. (written by flushTints). The 58x38 art is split into five sprites: a 32x32 (columns 12..43, rows 0..31), a 16x32
+// strip (columns 44..59), a 16x16 for the left stairs (columns 0..15, rows 24..39) and two 16x16 under the slab (columns 18..49, rows 32..47)
+// for the bottom front step.
+void Renderer::drawTopSpawnPlatform(int x, int y, int levelIndex) {
+    if (levelIndex < 1 || levelIndex > 6 || oamTopIdx_ + 5 > 128) return;
+    if (platformLevel_ != levelIndex) {
+        platformLevel_ = levelIndex;
+        static SpawnPlatformArt art;
+        const Data::BiomeDef& b = Data::BIOMES[levelIndex];
+        paintSpawnPlatform(art, levelIndex, b.floorDark15, b.floorLight15, b.wallTop15, b.accent15);
+        auto pix = [&](int px, int py) -> unsigned {
+            const unsigned v = (px < SPAWN_PLATFORM_W && py < SPAWN_PLATFORM_H) ? art.px[py * SPAWN_PLATFORM_W + px] : 0u;
+            return v ? PLATFORM_PAL_BASE + v - 1 : 0u;
+        };
+        // 8bpp sprite of wTiles x hTiles 8x8 tiles in 1D mapping (row-major), from art position (x0, y0)
+        auto bake = [&](uint32_t off, int wTiles, int hTiles, int x0, int y0) {
+            uint16_t* dst = (uint16_t*)((uint8_t*)SPRITE_GFX + off);
+            for (int py = 0; py < hTiles * 8; py++)
+                for (int px = 0; px < wTiles * 8; px += 2)
+                    dst[((py >> 3) * wTiles + (px >> 3)) * 32 + (py & 7) * 4 + ((px & 7) >> 1)] =
+                        (uint16_t)(pix(x0 + px, y0 + py) | (pix(x0 + px + 1, y0 + py) << 8));
+        };
+        bake(PLATFORM_OFF, 4, 4, 12, 0);
+        bake(PLATFORM_OFF + 0x400, 2, 4, 44, 0);
+        bake(PLATFORM_OFF + 0x600, 2, 2, 0, 24);
+        bake(PLATFORM_OFF + 0x700, 2, 2, 18, 32);
+        bake(PLATFORM_OFF + 0x800, 2, 2, 34, 32);
+        for (int i = 0; i < SPAWN_PLATFORM_COLORS; i++) platformPal_[i] = art.pal[i];
+        platformPalDirty_ = true;
+    }
+    SpriteFx fx;
+    fx.depth = 1000; // Phaser depth 1: right above the floor tiles, under every other object
+    // x, y = centre of the top face; the 58x38 art starts 29 px left of it and 11 px above it
+    const uint8_t* base = (const uint8_t*)SPRITE_GFX + PLATFORM_OFF;
+    emit(x - 1, y + 5, SHBIG, base, fx, 2, 1);
+    emit(x + 23, y + 5, SHTALL, base + 0x400, fx, 2, 1);
+    emit(x - 21, y + 21, SH16, base + 0x600, fx, 2, 1);
+    emit(x - 3, y + 29, SH16, base + 0x700, fx, 2, 1);
+    emit(x + 13, y + 29, SH16, base + 0x800, fx, 2, 1);
+}
 ITCM_CODE void Renderer::drawTopHudIcon(int x, int y, int hudIdx) {
     Shape sh;
     const void* g = cellGfx(Assets::HUD_BASE + hudIdx, sh);

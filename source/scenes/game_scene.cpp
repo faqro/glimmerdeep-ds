@@ -210,6 +210,12 @@ static uint32_t s_frame = 0;
 static uint32_t s_lastSaveFrame = 0;
 // Phaser delta at 60 Hz averages 16.67 ms: the DS (60 fps frames) ticks timers with the same 17/17/16 cadence as enemies
 static inline int frameDtMs() { return (s_frame % 3 == 2) ? 16 : 17; }
+// Pocket Watch: while above 0, enemies, bosses and every projectile run at quarter speed (real-time timer)
+static int s_timeWarpMs = 0;
+static int s_warpVig = 0; // screen-edge vignette strength 0..256 (fades in over ~0.25 s, out over ~0.5 s)
+static uint32_t s_fxClockMs = 0; // ambient-visual clock: runs at quarter rate while the Pocket Watch is active
+static inline int warpDt(int dt) { return s_timeWarpMs > 0 ? (dt + (int)(s_frame & 3)) / 4 : dt; }
+static inline int32_t warpVel(int32_t v) { return s_timeWarpMs > 0 ? v / 4 : v; }
 static char s_prompt[48] = "";
 static char s_toast[96] = "";
 static Gfx::TextColor s_toastCol = Gfx::COL_MINT;
@@ -421,15 +427,16 @@ static void spawnSlimeDropParticle(int x, int y) {
     emitParticle(x + (int)(partRand() % 11u) - 5, y + (int)(partRand() % 7u) - 2, 0, 5 + (int)(partRand() % 5u), 260 + (int)(partRand() % 121u), kCol[partRand() % 3u], false, true);
 }
 
-// Red embers shed by a burning player: fly up within a 120 degree arc (+/-60 from straight up) over 240..360ms.
-static void spawnPlayerBurnParticles(int x, int y, int count) {
+// Red embers shed by a burning player (green for acid burns; the 2-ember per-second burst uses one colour): fly up within a 120 degree arc (+/-60 from straight up) over 240..360ms.
+static void spawnPlayerBurnParticles(int x, int y, int count, bool acid = false) {
+    static constexpr uint32_t kAcidEmbers[4] = { 0x65a30d, 0x84cc16, 0xa6ff4d, 0xd9f99d };
     constexpr int kUp = BRAD_FULL * 3 / 4;
     constexpr int kHalfArc = BRAD_FULL / 6; // 60 degrees
     for (int i = 0; i < count; i++) {
         const int16_t ang = (int16_t)(kUp + (int)(partRand() % (2u * kHalfArc + 1u)) - kHalfArc);
         const int dist = 10 + (int)(partRand() % 9u);
         emitParticle(x + (int)(partRand() % 9u) - 4, y + (int)(partRand() % 7u) - 3, toInt(fxCos(ang) * dist), toInt(fxSin(ang) * dist),
-                     240 + (int)(partRand() % 121u), 0xff2a1a, (i & 1) == 0);
+                     240 + (int)(partRand() % 121u), acid ? (count > 1 ? 0x9ef01au : kAcidEmbers[partRand() % 4u]) : 0xff2a1a, (i & 1) == 0);
     }
 }
 
@@ -859,7 +866,7 @@ static void advanceFloor() {
         s_l7GateToastShown = false;
         bossOnNewFloor();
     }
-    if (s_floor.levelIndex == 6) enterRoomPx(s_floor.startGx, s_floor.startGy, 36, 72);
+    if (s_floor.levelIndex == 6) enterRoomPx(s_floor.startGx, s_floor.startGy, 64, 72);
     else enterRoom(s_floor.startGx, s_floor.startGy, 5, 5);
     initFloorWeather();
     showFloorToast();
@@ -1121,6 +1128,30 @@ static void spawnPlayerProj(int16_t ang, int speedPxPerSec, int dmgQ4, int16_t l
     }
 }
 
+// Auto Aim: the direction one shot is fired in. Snaps to the nearest living enemy/boss within +/-11.25 degrees (1024 brads) of the aim;
+// the stored aim angle itself is never touched.
+static int16_t attackAimAngle(const RoomData& r) {
+    const int16_t base = s_player.aimAngle;
+    if (!g_save.settings().autoAim) return base;
+    constexpr int CONE_HALF = BRAD_FULL / 32;
+    const int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
+    int16_t best = base;
+    int32_t bestD = 0x7FFFFFFF;
+    for (int i = 0; i < r.enemyCount; i++) {
+        const EnemySpawn& e = r.enemies[i];
+        if (!e.alive || e.spawnInMs > 0) continue;
+        const int dx = e.x - px, dy = e.y - py;
+        const int32_t d = iDistSq(dx, dy);
+        if (d == 0 || d >= bestD) continue;
+        const int16_t to = fxAtan2(dy, dx);
+        const int diff = (((to - base) + BRAD_HALF) & (BRAD_FULL - 1)) - BRAD_HALF;
+        if (std::abs(diff) > CONE_HALF) continue;
+        bestD = d;
+        best = to;
+    }
+    return best;
+}
+
 namespace { void spawnFireParticles(int x, int y, int count); } // game_weapons.inc
 
 #include "game_items.inc"
@@ -1155,7 +1186,6 @@ static bool tryLanceCharge(int16_t ang) {
     }
     s_player.stamina -= (int16_t)(w->staminaCost * 100);
     const int chargeMs = 240;
-    s_player.aimAngle = ang;
     s_lanceAngle = ang;
     s_lanceMs = chargeMs;
     s_lanceHitMask = s_lanceImpaleMask = 0;
@@ -1165,7 +1195,7 @@ static bool tryLanceCharge(int16_t ang) {
     s_player.dodgeVxFx = (fxCos(ang) * spd) / 60;
     s_player.dodgeVyFx = (fxSin(ang) * spd) / 60;
     s_player.attackCooldownMs = (int16_t)(w->cooldownMs + chargeMs); // the 0.5s cooldown starts when the charge ends
-    if (fxCos(ang) != 0) s_player.flipX = fxCos(ang) < 0;
+    if (fxCos(s_player.aimAngle) != 0) s_player.flipX = fxCos(s_player.aimAngle) < 0;
     g_audio.playSfx(SfxId::stab);
     g_audio.playSfx(SfxId::dodge);
     spawnBurst(toInt(s_player.xFx), toInt(s_player.yFx), 0xc4a1ff, 8);
@@ -1297,7 +1327,7 @@ static void firePlayerAttack() {
     const auto* w = Data::findWeapon(slot.id);
     if (!w) return;
     if (w->style == WStyle::lance_charge) {
-        tryLanceCharge(s_player.aimAngle);
+        tryLanceCharge(attackAimAngle(r));
         return;
     }
     if (s_player.dodgeMs > 0) return;
@@ -1329,7 +1359,7 @@ static void handleInteract() {
     if (worldInteract()) return;
     // 7. Wandering Eye wall break when standing near a cracked wall
     int eyeSlot = hasArtifact(s_player, "wandering_eye");
-    if (eyeSlot >= 0 && isNearClosedSecretWall(px, py)) {
+    if (eyeSlot >= 0 && eyeSlot == s_player.activeSlot && isNearClosedSecretWall(px, py)) {
         useWanderingEyeWallBreak(eyeSlot);
         return;
     }
@@ -1658,6 +1688,7 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
 void gameSceneUpdate() {
     s_frame++;
     const int DT_MS = frameDtMs();
+    s_fxClockMs += (uint32_t)warpDt(DT_MS);
     if (s_paused) s_runStartFrame++; // the run timer does not advance while the pause menu is open
     s_player.runElapsedMs = (s_frame - s_runStartFrame) * 50u / 3u;
 
@@ -1996,7 +2027,7 @@ void gameSceneUpdate() {
     }
     for (auto& s : s_slimeSplatters) {
         if (!s.active) continue;
-        s.lifeMs -= DT_MS;
+        s.lifeMs -= warpDt(DT_MS);
         if (s.lifeMs <= 0) { s.active = false; continue; }
         RoomData& rm = curRoom();
         if (s.fromEnemy) {
@@ -2014,7 +2045,7 @@ void gameSceneUpdate() {
     }
     // Floor Weather (Level 1 rain, Level 2 gusts of wind, Level 6 acid rain): game_world.inc
     {
-        bool rainOn = worldUpdateWeather(DT_MS);
+        bool rainOn = worldUpdateWeather(warpDt(DT_MS));
         g_audio.updateAmbient(rainOn, s_hasBuzzingEnemy);
     }
 
@@ -2071,15 +2102,18 @@ void gameSceneUpdate() {
     g_audio.setGrappleReelActive(s_grapplePullMs > 0);
 
     // Update projectiles
+    if (s_timeWarpMs > 0) s_timeWarpMs = std::max(0, s_timeWarpMs - DT_MS);
+    const int PROJ_DT = warpDt(DT_MS);
+    s_eDt = PROJ_DT;
     for (auto& pr : s_projs) {
         if (!pr.active) continue;
         if (!pr.fromPlayer && pr.frozenMs > 0) {
             // Time-frozen: hangs in place, keeps its remaining life, and still hurts on contact
-            pr.frozenMs = (int16_t)std::max(0, pr.frozenMs - DT_MS);
+            pr.frozenMs = (int16_t)std::max(0, pr.frozenMs - PROJ_DT);
             enemyProjContact(pr, r, toInt(pr.xFx), toInt(pr.yFx));
             continue;
         }
-        pr.lifeMs -= DT_MS;
+        pr.lifeMs -= PROJ_DT;
         if (pr.lifeMs <= 0) {
             if (pr.isBomb) detonateBombAt(r, toInt(pr.xFx), toInt(pr.yFx));
             else if (!pr.fromPlayer && (pr.sporeBurst || pr.slimeSplatter)) enemyProjExpire(pr);
@@ -2094,7 +2128,7 @@ void gameSceneUpdate() {
 
     // Update enemies & check room clear (regular enemy AI lives in game_enemies.inc)
     if (r.isTestRoom) updateTestRoomEnemies(r);
-    bossFrameUpdate(r, DT_MS);
+    bossFrameUpdate(r, PROJ_DT);
     int aliveCount = updateRoomEnemies(r);
 
     // Update summoned skeletons (Black Staff)
@@ -2183,10 +2217,10 @@ void gameSceneUpdate() {
     // Update particles
     for (auto& pt : s_parts) {
         if (!pt.active) continue;
-        pt.lifeMs -= DT_MS;
+        pt.lifeMs -= warpDt(DT_MS);
         if (pt.lifeMs <= 0) { pt.active = false; continue; }
-        pt.xFx += pt.vxFx;
-        pt.yFx += pt.vyFx;
+        pt.xFx += warpVel(pt.vxFx);
+        pt.yFx += warpVel(pt.vyFx);
     }
 
     // Update interaction prompt (Phaser getPromptForActor)
@@ -2208,6 +2242,49 @@ static void fillBossHud(GameHud::View& v) {
         v.bossMaxHp = e.maxHp > 0 ? e.maxHp : 1;
         v.bossAccent15 = bd->accent15;
         return;
+    }
+}
+
+// Pocket Watch vignette: the DS has no per-pixel alpha or lines, so it is approximated with 50%-blended discs (OBJ blend over the BGs):
+// a blue frame on the screen edges, a smaller light-cyan rim on top of it, and (when enough OAM is free) a ring of 12 hour-mark dots that
+// turns counter-clockwise plus a sweeping hand of dots (one turn per 3 s). All of it scales with the fade (in ~0.25 s, out ~0.5 s) and
+// sits at depth 6000+, under the actors and the HUD sprites/text. The spin and hand use frame time, not the Pocket Watch's slowed clock.
+static void drawTimeWarpVignette() {
+    const int dt = frameDtMs();
+    if (s_timeWarpMs > 0) s_warpVig = std::min(256, s_warpVig + dt * 256 / 250);
+    else s_warpVig = std::max(0, s_warpVig - dt * 256 / 500);
+    if (s_warpVig < 12) return;
+    const int sc = (512 * s_warpVig) >> 8;
+    for (int x = 0; x <= 256; x += 43) {
+        Gfx::g_renderer.drawTopFloorDisc(x, 0, sc, sc, 0x286eff, true, 6000);
+        Gfx::g_renderer.drawTopFloorDisc(x, 192, sc, sc, 0x286eff, true, 6000);
+    }
+    for (int y = 48; y < 192; y += 48) {
+        Gfx::g_renderer.drawTopFloorDisc(0, y, sc, sc, 0x286eff, true, 6000);
+        Gfx::g_renderer.drawTopFloorDisc(256, y, sc, sc, 0x286eff, true, 6000);
+    }
+    if (Gfx::g_renderer.oamFree() < 44) return;
+    const int rim = sc / 2;
+    for (int x = 0; x <= 256; x += 64) {
+        Gfx::g_renderer.drawTopFloorDisc(x, 0, rim, rim, 0x78c8ff, true, 6001);
+        Gfx::g_renderer.drawTopFloorDisc(x, 192, rim, rim, 0x78c8ff, true, 6001);
+    }
+    for (int y = 64; y < 192; y += 64) {
+        Gfx::g_renderer.drawTopFloorDisc(0, y, rim, rim, 0x78c8ff, true, 6001);
+        Gfx::g_renderer.drawTopFloorDisc(256, y, rim, rim, 0x78c8ff, true, 6001);
+    }
+    if (Gfx::g_renderer.oamFree() < 20) return;
+    const int R = 93, cx = 128, cy = 96;
+    const int dot = (96 * s_warpVig) >> 8;
+    const uint32_t tms = s_frame * 50u / 3u;
+    const int spin = -(int)((tms * 12u / 100u) % 6283u) * 32768 / 6283; // -t * 0.12 rad
+    for (int i = 0; i < 12; i++) {
+        const int16_t a = (int16_t)(i * (BRAD_FULL / 12) + spin);
+        Gfx::g_renderer.drawTopFloorDisc(cx + toInt(fxCos(a) * R), cy + toInt(fxSin(a) * R), dot, dot, 0xd6ecff, true, 6002);
+    }
+    const int16_t hand = (int16_t)((int)(tms % 3000u) * BRAD_FULL / 3000 - BRAD_FULL / 4);
+    for (int r = R - 22; r <= R - 2; r += 5) {
+        Gfx::g_renderer.drawTopFloorDisc(cx + toInt(fxCos(hand) * r), cy + toInt(fxSin(hand) * r), dot, dot, 0x9bd0ff, true, 6002);
     }
 }
 
@@ -2242,6 +2319,7 @@ void gameSceneRender() {
     Gfx::g_renderer.setCameraScroll(camX, camY);
 
     Gfx::g_renderer.beginFrame();
+    worldRenderStartPlatform(camX, camY);
 
     GameHud::View hudView = makeHudView();
     fillBossHud(hudView);
@@ -2250,7 +2328,9 @@ void gameSceneRender() {
 
     // Phaser only tints the player for burning (slight orange), wind slow (0x7dd3fc) and Sluggish (0x55ff88); the Giant scale is applied by the renderer
     uint32_t pTint = 0;
-    if (hasStatus(s_player, StatusId::burning)) {
+    if (hasStatus(s_player, StatusId::acid_burning)) {
+        pTint = 0xc3f58a;
+    } else if (hasStatus(s_player, StatusId::burning)) {
         pTint = 0xffbe85;
     } else if (s_playerWindSlowMs > 0) {
         pTint = 0x7dd3fc;
@@ -2444,10 +2524,17 @@ void gameSceneRender() {
             int elapsed = clampInt(dur - s_slashTimerMs, 0, dur);
             int16_t sweepAng = (int16_t)(s_slashAngle - 2048 + (elapsed * 4096) / dur);
             int16_t rotOff = isScythe ? 8192 : 4096;
-            int radialOff = isGreatsword ? 22 : (isScythe ? 16 : 10);
-            int trailR = isGreatsword ? 44 : (isScythe ? 31 : 21);
+            int radialOff = isGreatsword ? 22 :             (isScythe ? 12 : 10);
+                        int trailR = isGreatsword ? 44 : (isScythe ? 35 : 21);
             int wx = sx + toInt(fxCos(sweepAng) * radialOff);
             int wy = sy + toInt(fxSin(sweepAng) * radialOff);
+            if (isScythe) {
+                // pivot is the handle base (6.5, 15) of the 16x16 sprite; the sprite rotates about its centre, so offset the centre to put the base on the radial-offset point
+                const fx32 c = fxCos((int16_t)(sweepAng + rotOff)), s = fxSin((int16_t)(sweepAng + rotOff));
+                const fx32 lx = -9696, ly = 45248; // (-1.5, 7) px * 404/256 in Q12
+                wx -= toInt(fxMul(lx, c) - fxMul(ly, s));
+                wy -= toInt(fxMul(lx, s) + fxMul(ly, c));
+            }
             int swipeScale = isGreatsword ? 500 : (isScythe ? 404 : 294); // ~1.95x (fills 32x32 dbl box without clipping), 1.58x, 1.15x
             Gfx::g_renderer.drawTopItem(wx, wy, Assets::findItemIcon(s_slashWeaponIcon), (int16_t)(sweepAng + rotOff), true, swipeScale);
             for (int k = -2; k <= 2; k++) {
@@ -2678,7 +2765,11 @@ void gameSceneRender() {
         for (int i = 0; i < tpl.propCount; i++) {
             const auto& pr = tpl.props[i];
             if (s_floor.levelIndex == 6 && !pr.isLantern) continue;
-            Gfx::g_renderer.drawTopEnv(pr.tx * TILE_SIZE + 8 - camX, pr.ty * TILE_SIZE + 8 - camY, pr.isLantern ? lanternSpr : mushSpr);
+            if (!pr.isLantern && s_floor.levelIndex >= 1 && s_floor.levelIndex <= 5) {
+                Gfx::g_renderer.drawTopDeco(pr.tx * TILE_SIZE + 8 - camX, pr.ty * TILE_SIZE + 8 - camY, s_floor.levelIndex);
+            } else {
+                Gfx::g_renderer.drawTopEnv(pr.tx * TILE_SIZE + 8 - camX, pr.ty * TILE_SIZE + 8 - camY, pr.isLantern ? lanternSpr : mushSpr);
+            }
         }
     }
     // Room Puzzle Sprites (game_world.inc)
@@ -2701,6 +2792,7 @@ void gameSceneRender() {
 
     // Top Screen Text HUD
     Gfx::clearText(false);
+    drawTimeWarpVignette();
     GameHud::drawTopText(hudView);
 
     // Puzzle plate numbers, tutorial / test-room labels (game_world.inc)

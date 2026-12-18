@@ -80,31 +80,31 @@ Gfx::TextColor rarityColor(Data::Rarity r) {
 
 Data::Rarity itemRarity(int u) {
     if (u < WEAPON_COUNT) return Data::WEAPONS[u].rarity;
-    if (u < WEAPON_COUNT + CONSUMABLE_COUNT) return Data::CONSUMABLES[u - WEAPON_COUNT].rarity;
-    return Data::ARTIFACTS[u - WEAPON_COUNT - CONSUMABLE_COUNT].rarity;
+    if (const auto* c = Data::journalConsumable(u - WEAPON_COUNT)) return c->rarity;
+    return Data::journalArtifact(u - WEAPON_COUNT)->rarity;
 }
 
 const char* itemName(int u) {
     if (u < WEAPON_COUNT) return Data::WEAPONS[u].name;
-    if (u < WEAPON_COUNT + CONSUMABLE_COUNT) return Data::CONSUMABLES[u - WEAPON_COUNT].name;
-    return Data::ARTIFACTS[u - WEAPON_COUNT - CONSUMABLE_COUNT].name;
+    if (const auto* c = Data::journalConsumable(u - WEAPON_COUNT)) return c->name;
+    return Data::journalArtifact(u - WEAPON_COUNT)->name;
 }
 
 const char* itemDesc(int u) {
     if (u < WEAPON_COUNT) return Data::WEAPONS[u].description;
-    if (u < WEAPON_COUNT + CONSUMABLE_COUNT) return Data::CONSUMABLES[u - WEAPON_COUNT].description;
-    return Data::ARTIFACTS[u - WEAPON_COUNT - CONSUMABLE_COUNT].description;
+    if (const auto* c = Data::journalConsumable(u - WEAPON_COUNT)) return c->description;
+    return Data::journalArtifact(u - WEAPON_COUNT)->description;
 }
 
 const char* itemIconKey(int u) {
     if (u < WEAPON_COUNT) return Data::WEAPONS[u].iconKey;
-    if (u < WEAPON_COUNT + CONSUMABLE_COUNT) return Data::CONSUMABLES[u - WEAPON_COUNT].iconKey;
-    return Data::ARTIFACTS[u - WEAPON_COUNT - CONSUMABLE_COUNT].iconKey;
+    if (const auto* c = Data::journalConsumable(u - WEAPON_COUNT)) return c->iconKey;
+    return Data::journalArtifact(u - WEAPON_COUNT)->iconKey;
 }
 
 const char* itemKindName(int u) {
     if (u < WEAPON_COUNT) return "WEAPON";
-    if (u < WEAPON_COUNT + CONSUMABLE_COUNT) return "ITEM";
+    if (Data::journalConsumable(u - WEAPON_COUNT)) return "ITEM";
     return "ARTIFACT";
 }
 

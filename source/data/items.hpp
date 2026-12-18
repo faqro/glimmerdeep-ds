@@ -21,6 +21,7 @@ enum class StatusEffectId : uint8_t {
     sluggish,
     fragile,
     blinded,
+    acid_burning,
     COUNT
 };
 
@@ -54,7 +55,7 @@ struct StatusEffectMeta {
     uint16_t color15;
 };
 
-inline constexpr std::array<ConsumableDef, 22> CONSUMABLES = {{
+inline constexpr std::array<ConsumableDef, 23> CONSUMABLES = {{
     { "heartdew_potion", "Heartdew Potion", Rarity::common, "Restores 4 HP. One use.", 1, "item_heartdew_potion", 16, false },
     { "syringe", "Syringe", Rarity::common, "Shoot to heal an ally 1.5 hearts (solo: heals self).", 1, "item_syringe", 12, false },
     { "star_bomb", "Star Bomb", Rarity::common, "Explodes for 10 AoE dmg & opens secret walls.", 1, "item_star_bomb", 14, false },
@@ -77,6 +78,7 @@ inline constexpr std::array<ConsumableDef, 22> CONSUMABLES = {{
     { "starlight_flask", "Starlight Flask", Rarity::super_rare, "Full heal + 15s ward", 2, "item_starlight_flask", 46, true },
     { "necromancy_altar", "Necromancy Altar", Rarity::super_rare, "Revives all allies/self", 1, "item_necromancy_altar", 52, true },
     { "lucky_backpack", "Lucky Backpack", Rarity::super_rare, "Gives you what you need most.", 1, "item_lucky_backpack", 48, true },
+    { "pocket_watch", "Pocket Watch", Rarity::rare, "Enemies and all projectiles move at quarter speed for 5s.", 1, "item_pocket_watch", 28, false },
 }};
 
 inline constexpr std::array<ArtifactDef, 7> ARTIFACTS = {{
@@ -89,7 +91,7 @@ inline constexpr std::array<ArtifactDef, 7> ARTIFACTS = {{
     { "everheart_core", "Everheart Core", Rarity::super_rare, "Blocks hit + heals 2", 3, ArtifactTrigger::hit, "item_everheart_core", 55, true },
 }};
 
-inline constexpr std::array<StatusEffectMeta, 13> STATUS_EFFECTS = {{
+inline constexpr std::array<StatusEffectMeta, 14> STATUS_EFFECTS = {{
     { StatusEffectId::moonblessed, "Moonblessed", true, 0x7f14 },
     { StatusEffectId::starlit, "Starlit", true, 0x339f },
     { StatusEffectId::featherlight, "Featherlight", true, 0x6fda },
@@ -103,6 +105,7 @@ inline constexpr std::array<StatusEffectMeta, 13> STATUS_EFFECTS = {{
     { StatusEffectId::sluggish, "Sluggish", false, 0x6d33 },
     { StatusEffectId::fragile, "Fragile", false, 0x45df },
     { StatusEffectId::blinded, "Blinded", false, 0x3529 },
+    { StatusEffectId::acid_burning, "Acid Burn", false, 0x27f4 },
 }};
 
 inline const ConsumableDef* findConsumable(std::string_view id) {
@@ -114,6 +117,19 @@ inline const ArtifactDef* findArtifact(std::string_view id) {
     for (const auto& a : ARTIFACTS) if (id.data() == a.id) return &a;
     for (const auto& a : ARTIFACTS) if (id == a.id) return &a;
     return nullptr;
+}
+
+// Save/journal index of the non-weapon items (bit in itemsDiscovered = unified index - WEAPON_COUNT): the first 22 consumables, then the
+// artifacts, then any later consumables (Pocket Watch), so discoveries recorded by older saves keep their slots.
+inline constexpr int JOURNAL_LEGACY_CONSUMABLES = 22;
+inline constexpr int journalIndexOfConsumable(int i) { return i < JOURNAL_LEGACY_CONSUMABLES ? i : (int)ARTIFACTS.size() + i; }
+inline constexpr int journalIndexOfArtifact(int i) { return JOURNAL_LEGACY_CONSUMABLES + i; }
+inline const ArtifactDef* journalArtifact(int o) {
+    return (o >= JOURNAL_LEGACY_CONSUMABLES && o < JOURNAL_LEGACY_CONSUMABLES + (int)ARTIFACTS.size()) ? &ARTIFACTS[o - JOURNAL_LEGACY_CONSUMABLES] : nullptr;
+}
+inline const ConsumableDef* journalConsumable(int o) {
+    if (journalArtifact(o)) return nullptr;
+    return &CONSUMABLES[o < JOURNAL_LEGACY_CONSUMABLES ? o : o - (int)ARTIFACTS.size()];
 }
 
 } // namespace Data

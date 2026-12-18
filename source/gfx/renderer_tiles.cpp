@@ -27,12 +27,27 @@ void paintBlock4(uint16_t* gfx, int base, F f) {
 
 inline bool inRect(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
 
+// Jagged crack of a secret-room wall (tile-local pixels); an accent glint trails it one pixel to the right (clamped to the tile)
+constexpr uint8_t kCrack[][2] = {
+    {8,0},{8,1},{8,2},{7,3},{8,3},{7,4},{8,4},{8,5},{9,5},{8,6},{9,6},{9,7},{10,7},{9,8},
+    {8,9},{9,9},{7,10},{8,10},{7,11},{6,12},{7,12},{6,13},{5,14},{5,15},
+    {6,4},{5,5},{4,5},{3,6},{2,6},{1,7},{0,7},
+    {11,8},{12,8},{13,9},{14,10},{15,10},
+    {6,10},{5,11},{4,11},{3,12},{2,13},{1,13},
+    {10,5},{11,4},{12,4},{13,3},{14,3}
+};
+
+bool crackAt(int x, int y) {
+    for (const auto& p : kCrack) if (p[0] == x && p[1] == y) return true;
+    return false;
+}
 // kind: 0 plain, 1 secret-crack hint, 2 obstacle accent centre, 3 sealed boss gate
 uint8_t wallPix(int x, int y, int inset, int topH, int kind) {
     bool top = x >= inset && x < 16 - inset && y >= 1 && y < 1 + topH;
     uint8_t c = top ? 4 : 3;
     if (kind == 1) {
-        if (inRect(x, y, 6, 4, 2, 8) || inRect(x, y, 8, 6, 3, 2)) c = top ? 12 : 13;
+        if (crackAt(x, y)) c = 15;
+        else if (crackAt(x - 1, y) || (x == 15 && crackAt(15, y))) c = top ? 12 : 13;
     } else if (kind == 2) {
         if (inRect(x, y, 6, 4, 4, 4)) c = 14;
     } else if (kind == 3) {
@@ -158,14 +173,14 @@ void Renderer::applyBiomePalette(const Data::BiomeDef& biome) {
     BG_PALETTE[15 * 16 + 4] = biome.wallTop15;
     BG_PALETTE[15 * 16 + 5] = biome.accent15;
     BG_PALETTE[15 * 16 + 7] = mix15(RGB15(2, 1, 4), biome.floorLight15, 184); // 0x100d24 at alpha .72
-    BG_PALETTE[15 * 16 + 12] = mix15(biome.accent15, biome.wallTop15, 179);   // accent at alpha .7
-    BG_PALETTE[15 * 16 + 13] = mix15(biome.accent15, biome.wallDark15, 179);
+    BG_PALETTE[15 * 16 + 12] = mix15(biome.accent15, biome.wallTop15, 153);    // crack glint: accent at alpha .6
+    BG_PALETTE[15 * 16 + 13] = mix15(biome.accent15, biome.wallDark15, 153);
     if (biome.level == 7) {
         BG_PALETTE[15 * 16 + 14] = mix15(RGB15(2, 1, 4), biome.floorLight15, 217); // 0x140a26 at alpha .85
         BG_PALETTE[15 * 16 + 15] = mix15(RGB15(0, 0, 0), biome.floorLight15, 230);  // 0x020105 at alpha .9
     } else {
         BG_PALETTE[15 * 16 + 14] = mix15(biome.accent15, biome.wallTop15, 115);     // accent at alpha .45
-        BG_PALETTE[15 * 16 + 15] = 0;
+        BG_PALETTE[15 * 16 + 15] = mix15(RGB15(1, 1, 2), biome.wallDark15, 230);    // crack: 0x0b0917 at alpha .9
     }
 }
 

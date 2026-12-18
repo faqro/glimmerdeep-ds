@@ -20,6 +20,8 @@ struct GameSettings {
     bool autoFaceMove = false;
     bool tutorialCompleted = false;
     CheatMode cheatMode = CheatMode::off;
+    // Everything below is absent from v9 and older saves (they load with it off)
+    bool autoAim = false;
 };
 
 struct JournalSave {
@@ -166,7 +168,7 @@ enum class BoardDifficulty : uint8_t { normal = 0, easy };
 
 struct SaveData {
     uint32_t magic = 0x474C4D52; // "GLMR"
-    uint16_t version = 9;
+    uint16_t version = 10;
     GameSettings settings;
     JournalSave journal;
     // Everything below is absent from v3 saves
@@ -246,7 +248,7 @@ public:
     bool isBossDiscovered(int idx) const { return (data_.journal.bossesDiscovered & (1u << idx)) != 0; }
     bool isWeaponDiscovered(int idx) const { return (data_.journal.weaponsDiscovered & (1ULL << idx)) != 0; }
     bool isOtherItemDiscovered(int idx) const { return (data_.journal.itemsDiscovered & (1ULL << idx)) != 0; }
-    // Unified item index (weapons, then consumables, then artifacts), as stored in journal().itemOrder
+    // Unified item index (weapons, the first 22 consumables, artifacts, then later consumables), as stored in journal().itemOrder
     bool isItemDiscovered(int unifiedIdx) const;
 
 private:

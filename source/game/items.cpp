@@ -7,8 +7,17 @@
 
 namespace Game {
 
+static void removeFromOrder(PlayerState& p, int id);
+
 void addStatus(PlayerState& p, StatusId id, int32_t durationMs) {
-    if (id == StatusId::burning && hasStatus(p, StatusId::giant)) return;
+    const bool isBurn = id == StatusId::burning || id == StatusId::acid_burning;
+    if (isBurn && hasStatus(p, StatusId::giant)) return;
+    if (isBurn) {
+        // Fire and acid burns are mutually exclusive: the most recent one wins
+        const StatusId other = id == StatusId::burning ? StatusId::acid_burning : StatusId::burning;
+        p.statuses[static_cast<int>(other)].remainingMs = 0;
+        removeFromOrder(p, static_cast<int>(other));
+    }
     auto& st = p.statuses[static_cast<int>(id)];
     st.id = id;
     st.isPositive = Data::STATUS_EFFECTS[static_cast<int>(id)].isPositive;

@@ -42,6 +42,7 @@ static void dump(const char* day, int lvl, uint32_t seed, const FloorData& f) {
                 r.widthTiles, r.heightTiles, r.visited, r.cleared, r.doorsLocked, r.secretRevealed, r.bossDefeated, r.healingUsed, r.eventUsed,
                 (r.type == RoomType::event) ? evName(r.eventKind) : "-",
                 (r.type == RoomType::puzzle || r.type == RoomType::secret) ? pkName(r.puzzleKind) : "-", r.puzzleSolved);
+            if (r.type == RoomType::merchant) std::printf("  MID %d\n", (int)r.merchantId);
             for (int i = 0; i < r.enemyCount; i++) {
                 const auto& e = r.enemies[i];
                 std::printf("  E %s %d,%d hp=%d/%d alive=%d elite=%d\n", e.defId, e.x, e.y, e.hp / 4, e.maxHp / 4, e.alive, e.isElite);

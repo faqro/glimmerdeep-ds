@@ -3,6 +3,7 @@
 #include "../data/biomes.hpp"
 #include "../game/dungeon_gen.hpp"
 #include "../gfx/asset_ids.hpp"
+#include "../gfx/merchant_art.hpp"
 #include "../gfx/renderer.hpp"
 #include <cstdio>
 #include <cstring>
@@ -79,8 +80,15 @@ int roomMapColorIdx(const RoomData& r) {
     }
 }
 
+// Floor 7's hallway (grid cell 0,1) is a 37-tile corridor that the chambers hang off, so the map draws it five cells wide
+int mapCellSpan(const RoomData& r) { return (r.hallwayDoorCount > 0 && r.widthTiles == 37) ? 5 : 1; }
+
 bool adjacentToVisited(const FloorData& f, int x, int y) {
     const RoomData& cur = f.rooms[y][x];
+    for (int i = 0; i < cur.hallwayDoorCount; i++) {
+        const HallwayDoor& d = cur.hallwayDoors[i];
+        if (d.targetGx < GRID_SIZE && d.targetGy < GRID_SIZE && f.rooms[d.targetGy][d.targetGx].visited) return true;
+    }
     if (cur.connN && y > 0 && f.rooms[y - 1][x].visited) return true;
     if (cur.connS && y + 1 < GRID_SIZE && f.rooms[y + 1][x].visited) return true;
     if (cur.connW && x > 0 && f.rooms[y][x - 1].visited) return true;
@@ -125,7 +133,7 @@ constexpr int SHOP_CARD_H = 6;
 
 void drawShop(const View& v) {
     Gfx::g_renderer.fillSubRect(0, 0, 32, 24, Gfx::RT_UI_PANEL);
-    Gfx::drawTextCentered(true, 0, "MIMI'S MAGICAL WARES", Gfx::COL_YELLOW);
+    Gfx::drawTextCentered(true, 0, Gfx::MERCHANT_SHOP_TITLES[v.room->merchantId % Gfx::MERCHANT_COUNT], Gfx::COL_YELLOW);
     char hdr[40];
     std::snprintf(hdr, sizeof(hdr), "Shards: %d (A Buy, B Close)", v.player->shards);
     Gfx::drawTextCentered(true, 1, hdr, Gfx::COL_SKY);
@@ -176,7 +184,8 @@ void drawFullMap(const View& v) {
             if (!roomShownOnMap(f, x, y)) continue;
             const RoomData& r = f.rooms[y][x];
             int tx = ox + x * 3, ty = oy + y * 3;
-            if (r.connE) {
+            const int span = mapCellSpan(r);
+            if (r.connE && span == 1) {
                 Gfx::setTextTile(true, tx + 2, ty, Gfx::TILE_CORR_BASE);
                 Gfx::setTextTile(true, tx + 2, ty + 1, Gfx::TILE_CORR_BASE + 1);
             }
@@ -197,6 +206,23 @@ void drawFullMap(const View& v) {
             Gfx::setTextTile(true, tx + 1, ty, base + 1);
             Gfx::setTextTile(true, tx, ty + 1, base + 2);
             Gfx::setTextTile(true, tx + 1, ty + 1, base + 3);
+            for (int k = 1; k < span; k++) {
+                const int cx = tx + k * 3;
+                Gfx::setTextTile(true, cx - 1, ty, Gfx::TILE_CORR_BASE);
+                Gfx::setTextTile(true, cx - 1, ty + 1, Gfx::TILE_CORR_BASE + 1);
+                Gfx::setTextTile(true, cx, ty, base);
+                Gfx::setTextTile(true, cx + 1, ty, base + 1);
+                Gfx::setTextTile(true, cx, ty + 1, base + 2);
+                Gfx::setTextTile(true, cx + 1, ty + 1, base + 3);
+                if (y + 1 < GRID_SIZE && x + k < GRID_SIZE && roomShownOnMap(f, x + k, y + 1)) {
+                    Gfx::setTextTile(true, cx, ty + 2, Gfx::TILE_CORR_BASE + 2);
+                    Gfx::setTextTile(true, cx + 1, ty + 2, Gfx::TILE_CORR_BASE + 3);
+                }
+            }
+            if (span > 1 && x + span < GRID_SIZE && roomShownOnMap(f, x + span, y)) {
+                Gfx::setTextTile(true, tx + (span - 1) * 3 + 2, ty, Gfx::TILE_CORR_BASE);
+                Gfx::setTextTile(true, tx + (span - 1) * 3 + 2, ty + 1, Gfx::TILE_CORR_BASE + 1);
+            }
         }
     }
     Gfx::drawTextCentered(true, 21, "You: Gold  Boss: Pink", Gfx::COL_PURPLE);
@@ -245,7 +271,7 @@ void drawInventory(const View& v) {
             int typeCi = roomMapColorIdx(r);
             if (typeCi > 0) ci = typeCi;
             if (r.gx == v.room->gx && r.gy == v.room->gy) ci = 9;
-            Gfx::setTextTile(true, 1 + x, 13 + y, (uint16_t)(Gfx::TILE_CELL_BASE + ci - 2));
+            for (int k = 0; k < mapCellSpan(r); k++) Gfx::setTextTile(true, 1 + x + k, 13 + y, (uint16_t)(Gfx::TILE_CELL_BASE + ci - 2));
         }
     }
     char coord[8];

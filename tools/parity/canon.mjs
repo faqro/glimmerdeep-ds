@@ -12,6 +12,7 @@ export function canon(day, lvl, entry) {
     L.push(
       `ROOM ${r.gx},${r.gy} ${r.type} seed=${r.seed} tpl=${r.templateId} conn=${b(c.north)}${b(c.south)}${b(c.east)}${b(c.west)} sec=${b(c.secretNorth)}${b(c.secretSouth)}${b(c.secretEast)}${b(c.secretWest)} wh=${r.widthTiles ?? 11}x${r.heightTiles ?? 11} vis=${b(r.visited)} clr=${b(r.cleared)} lock=${b(r.doorsLocked)} revealed=${b(r.secretRevealed)} boss=${b(r.bossDefeated)} heal=${b(r.healingUsed)} evUsed=${b(r.eventUsed)} ev=${r.eventKind ?? '-'} pk=${r.puzzleKind ?? '-'} solved=${b(r.puzzleSolved)}`
     );
+    if (r.type === 'merchant') L.push(`  MID ${r.merchantId ?? 0}`);
     for (const e of r.enemies || []) L.push(`  E ${e.defId} ${e.x},${e.y} hp=${e.hp}/${e.maxHp} alive=${b(e.alive)} elite=${b(e.isElite)}`);
     for (const l of r.loot || []) L.push(`  L ${l.kind} ${l.x},${l.y} item=${l.itemId ?? '-'} amt=${l.amount ?? 1} bonus=${l.bonusItemId ?? '-'} uses=${l.uses ?? 0} col=${b(l.collected)}`);
     for (const s of r.shopStock || []) L.push(`  S ${s.itemId} ${s.price} sold=${b(s.sold)}`);

@@ -60,6 +60,8 @@ void chgReplay(int) {
 }
 void valAutoAim(char* o, int n) { onOff(o, n, cfg().autoFaceMove); }
 void chgAutoAim(int) { g_audio.playSfx(SfxId::swing); cfg().autoFaceMove = !cfg().autoFaceMove; commit(); }
+void valAutoAimShot(char* o, int n) { onOff(o, n, cfg().autoAim); }
+void chgAutoAimShot(int) { g_audio.playSfx(SfxId::swing); cfg().autoAim = !cfg().autoAim; commit(); }
 // OFF > IMMORTAL > TESTER > I+T. Takes effect on the next run; any cheat disables the local leaderboard / best-time records.
 void valCheats(char* o, int n) {
     static const char* const NAMES[4] = { "OFF", "IMMORTAL", "TESTER", "I+T" };
@@ -77,6 +79,7 @@ const Row GAME_ROWS[] = {
     { "SPEEDRUN COUNTER", valSpeedrun, chgSpeedrun },
     { "REPLAY TUTORIAL", valReplay, chgReplay },
     { "AUTO-AIM ON MOVE", valAutoAim, chgAutoAim },
+    { "AUTO AIM", valAutoAimShot, chgAutoAimShot },
     { "CHEATS", valCheats, chgCheats },
 };
 
@@ -324,6 +327,8 @@ void settingsSceneUpdate() {
     for (int t = 0; t < 3; t++) {
         if (SceneUi::touchInTiles(TAB_TX[t], TAB_TY, TAB_W, 3)) { selectTab(t); return; }
     }
+    if (SceneUi::touchInTiles(BACK_TX, BTN_TY, BTN_W, 3)) { goBack(); return; }
+    if (SceneUi::touchInTiles(CREDITS_TX, BTN_TY, BTN_W, 3)) { openCredits(); return; }
     for (int i = 0; i < rowCount(); i++) {
         if (SceneUi::touchInTiles(0, LIST_TY + i * 2, 32, 2)) {
             s_focus = FOCUS_LIST;
@@ -332,8 +337,6 @@ void settingsSceneUpdate() {
             return;
         }
     }
-    if (SceneUi::touchInTiles(BACK_TX, BTN_TY, BTN_W, 3)) { goBack(); return; }
-    if (SceneUi::touchInTiles(CREDITS_TX, BTN_TY, BTN_W, 3)) { openCredits(); return; }
 }
 
 void settingsSceneRender() {

@@ -3,6 +3,7 @@
 // Phaser source of truth: GameScene.handleInteract / updateHazardsAndLoot / updatePuzzle* / updateFloorWeather.
 
 #include "../game/puzzles.hpp"
+#include "../gfx/merchant_art.hpp"
 
 // colorId: 1 yellow, 3 pink, 7 purple, 8 mint (default), 9 rose
 static void worldToast(const char* msg, int colorId = 8) {
@@ -16,6 +17,14 @@ static void worldToast(const char* msg, int colorId = 8) {
 
 static bool modIs(Data::LevelModifierId m) { return s_floor.modifier == m; }
 static bool isAcidLavaFloor() { return s_floor.levelIndex == 2 || s_floor.levelIndex == 3; }
+// Floors 2-6: the start room has a decorative stone platform under the spawn point with a healing shrine standing on it. Floor 7: the same
+// at the left end of the spawn hallway (64, 72).
+static bool worldHasStartPlatform(const RoomData& r) {
+    if (r.type != RoomType::start || r.isTutorial || r.isTestRoom) return false;
+    return (s_floor.levelIndex >= 1 && s_floor.levelIndex <= 5) || (s_floor.levelIndex == 6 && r.hallwayDoorCount > 0);
+}
+static int worldStartPlatformX() { return s_floor.levelIndex == 6 ? 64 : 88; }
+static int worldStartPlatformY() { return s_floor.levelIndex == 6 ? 72 : 88; }
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -533,8 +542,9 @@ static bool worldInteract() {
 
     // 4. Healing Shrine (healing room, or tutorial shop room)
     {
-        bool hasShrine = (r.type == RoomType::healing) || (r.type == RoomType::merchant && tutShop);
+        bool hasShrine = (r.type == RoomType::healing) || (r.type == RoomType::merchant && tutShop) || worldHasStartPlatform(r);
         int sx = tutShop ? 116 : 88, sy = tutShop ? 108 : 84;
+        if (worldHasStartPlatform(r)) { sx = worldStartPlatformX(); sy = worldStartPlatformY() - 4; }
         if (hasShrine && !r.healingUsed && iDistSq(px - sx, py - sy) < 32 * 32) {
             r.healingUsed = true;
             int heal = modIs(Data::LevelModifierId::lunar_bloom) ? 6 : 4;
@@ -675,12 +685,13 @@ static void worldBuildPrompt(char* out, size_t cap) {
     const bool tutShop = r.isTutorial && r.tutorialStep == 2;
 
     if (r.type == RoomType::merchant && iDistSq(px - (r.isTutorial ? 64 : 88), py - 76) < 34 * 34) {
-        std::snprintf(out, cap, "A: Talk to Mimi");
+        std::snprintf(out, cap, "A: Talk to %s", Gfx::MERCHANT_NAMES[r.merchantId % Gfx::MERCHANT_COUNT]);
         return;
     }
     {
-        bool hasShrine = (r.type == RoomType::healing) || (r.type == RoomType::merchant && tutShop);
+        bool hasShrine = (r.type == RoomType::healing) || (r.type == RoomType::merchant && tutShop) || worldHasStartPlatform(r);
         int sx = tutShop ? 116 : 88, sy = tutShop ? 108 : 84;
+        if (worldHasStartPlatform(r)) { sx = worldStartPlatformX(); sy = worldStartPlatformY() - 4; }
         if (hasShrine && iDistSq(px - sx, py - sy) < 32 * 32 && !r.healingUsed) {
             std::snprintf(out, cap, "A: Drink from Healing Shrine");
             return;
@@ -741,7 +752,7 @@ static void worldBuildPrompt(char* out, size_t cap) {
             }
         }
     }
-    if (hasArtifact(s_player, "wandering_eye") != -1 && worldNearClosedSecretWall(r, px, py)) {
+    if (hasArtifact(s_player, "wandering_eye") == s_player.activeSlot && worldNearClosedSecretWall(r, px, py)) {
         std::snprintf(out, cap, "A: Open Secret Wall (Eye)");
         return;
     }
@@ -804,6 +815,7 @@ static void worldUpdate(int dt) {
         s_player.xFx = toFx(76);
         s_player.yFx = toFx(safeY);
         s_player.statuses[(int)Data::StatusEffectId::burning].remainingMs = 0;
+        s_player.statuses[(int)Data::StatusEffectId::acid_burning].remainingMs = 0;
         spawnBurst(76, safeY, 0xffe066, 6);
         worldToast("Use your Bow to shoot across the lava!", 1);
         px = 76;
@@ -816,7 +828,7 @@ static void worldUpdate(int dt) {
         h.tickMs = (int16_t)std::max(0, h.tickMs - dt);
         bool shouldDmg = h.tickMs <= 0;
         if (s_roomEntryGraceMs <= 0 && s_grapplePullMs <= 0 && s_lanceMs <= 0 && iDistSq(px - h.x, py - h.y) < 8 * 8) { // mid-grapple flight passes over lava / acid
-            addStatus(s_player, Data::StatusEffectId::burning, 3000);
+            addStatus(s_player, isAcidLavaFloor() ? Data::StatusEffectId::acid_burning : Data::StatusEffectId::burning, 3000);
             if (shouldDmg) {
                 damagePlayer(1);
                 h.tickMs = 900;
@@ -1048,7 +1060,7 @@ static void worldRenderEyeTrail(int camX, int camY) {
     const int dist = iSqrt32(iDistSq(tx - sx, ty - sy));
     if (dist < 12) return;
     const float ux = (float)(tx - sx) / (float)dist, uy = (float)(ty - sy) / (float)dist;
-    const float nowMs = (float)s_frame * (50.0f / 3.0f);
+    const float nowMs = (float)s_fxClockMs;
     const int spacing = 14;
     const int phase = (int)(nowMs * 0.02f) % spacing;
     int dots = 0;
@@ -1065,7 +1077,7 @@ static void worldRenderHazardsAndSpikes(int camX, int camY) {
         Gfx::g_renderer.drawTopItem(TEST_HEAL_PAD_X - camX, TEST_HEAL_PAD_Y - camY, Assets::findItemIcon("item_heart"));
     }
     const WorldAssets& a = wa();
-    int f3 = (int)(((uint32_t)s_frame * 50u / 3u / 260u) % 3u); // Phaser: floor(now / 260) % 3
+    int f3 = (int)((s_fxClockMs / 260u) % 3u); // Phaser: floor(now / 260) % 3
     int lavaIdx = isAcidLavaFloor() && !curRoom().isTutorial && !curRoom().isTestRoom ? a.acid[f3] : a.lava[f3];
     for (int i = 0; i < s_wHazardCount; i++) {
         Gfx::g_renderer.drawTopEnv(s_wHazards[i].x - camX, s_wHazards[i].y - camY, lavaIdx);
@@ -1091,28 +1103,33 @@ static void worldRenderHazardsAndSpikes(int camX, int camY) {
     }
 }
 
+// Start-room platform: purely decorative floor, drawn under everything else
+static void worldRenderStartPlatform(int camX, int camY) {
+    const RoomData& r = curRoom();
+    if (!worldHasStartPlatform(r)) return;
+    Gfx::g_renderer.drawTopSpawnPlatform(worldStartPlatformX() - camX, worldStartPlatformY() - camY, s_floor.levelIndex);
+}
+
 static void worldRenderNpcs(int camX, int camY) {
     const WorldAssets& a = wa();
     RoomData& r = curRoom();
     const bool tutShop = r.isTutorial && r.tutorialStep == 2;
     if (r.type == RoomType::merchant) {
-        Gfx::g_renderer.drawTopEnv((r.isTutorial ? 64 : 88) - camX, 76 - camY, a.merchant);
+        Gfx::g_renderer.drawTopMerchant((r.isTutorial ? 64 : 88) - camX, 76 - camY, a.merchant, r.merchantId);
         if (tutShop) {
-            if (r.healingUsed) Gfx::g_renderer.drawTopEnvBlend(116 - camX, 108 - camY, a.shrine);
-            else Gfx::g_renderer.drawTopEnv(116 - camX, 108 - camY, a.shrine);
+            Gfx::g_renderer.drawTopStone(116 - camX, 108 - camY, false, s_floor.levelIndex, r.healingUsed);
         }
-    } else if (r.type == RoomType::healing) {
-        if (r.healingUsed) Gfx::g_renderer.drawTopEnvBlend(88 - camX, 84 - camY, a.shrine);
-        else Gfx::g_renderer.drawTopEnv(88 - camX, 84 - camY, a.shrine);
+    } else if (r.type == RoomType::healing || worldHasStartPlatform(r)) {
+        const int shx = worldHasStartPlatform(r) ? worldStartPlatformX() : 88, shy = worldHasStartPlatform(r) ? worldStartPlatformY() - 4 : 84;
+        Gfx::g_renderer.drawTopStone(shx - camX, shy - camY, false, s_floor.levelIndex, r.healingUsed);
     } else if (r.type == RoomType::event) {
-        if (r.eventUsed) Gfx::g_renderer.drawTopEnvBlend(88 - camX, 84 - camY, a.altar);
-        else Gfx::g_renderer.drawTopEnv(88 - camX, 84 - camY, a.altar);
+        Gfx::g_renderer.drawTopStone(88 - camX, 84 - camY, true, s_floor.levelIndex, r.eventUsed);
     } else if (r.type == RoomType::anvil) {
         if (r.anvilUsed) Gfx::g_renderer.drawTopEnvBlend(88 - camX, 84 - camY, a.anvil);
         else Gfx::g_renderer.drawTopEnv(88 - camX, 84 - camY, a.anvil);
     }
     if (r.type == RoomType::boss && r.bossDefeated) {
-        int16_t ang = (int16_t)((((s_frame * 16) % 4000) * 8192) / 1000);
+        int16_t ang = (int16_t)(((((s_fxClockMs * 24u) / 25u) % 4000u) * 8192u) / 1000u);
         Gfx::g_renderer.drawTopEnvRot(worldRoomCenterX(r) - camX, worldRoomCenterY(r) - camY, a.portal, ang);
         Gfx::g_renderer.drawTopGlow(worldRoomCenterX(r) - camX, worldRoomCenterY(r) - camY, 512, 0x66ffd9);
     }

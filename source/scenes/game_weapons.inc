@@ -367,8 +367,8 @@ ITCM_CODE void updatePlayerProjectile(Projectile& pr, RoomData& r) {
     }
 
     fx32 prevX = pr.xFx, prevY = pr.yFx;
-    pr.xFx += pr.vxFx;
-    pr.yFx += pr.vyFx;
+    pr.xFx += warpVel(pr.vxFx);
+    pr.yFx += warpVel(pr.vyFx);
     if (pr.isMusicNote) {
         pr.floatPhase += 1218;
         pr.yFx += fxMul(fxCos(pr.floatPhase), 1843);
@@ -591,7 +591,7 @@ void wHornChain(RoomData& r, int firstHit, int px, int py, int16_t ang, int dmgQ
 // Melee / unarmed attack (spawnWeaponAttack isMeleeStyle branch). w == nullptr is the bare-fist punch.
 void wMeleeAttack(const Data::WeaponDef* w, int slotIdx, RoomData& r) {
     int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
-    int16_t ang = s_player.aimAngle;
+    int16_t ang = attackAimAngle(r);
     std::string_view wid = w ? std::string_view(w->id) : std::string_view("unarmed");
     WStyle st = w ? w->style : WStyle::melee_arc;
     int dmgQ4 = w ? w->damageQ4 : 4;
@@ -747,7 +747,7 @@ void wMeleeAttack(const Data::WeaponDef* w, int slotIdx, RoomData& r) {
 // --- ranged --------------------------------------------------------------------------------------
 void wFrostNeedle(const Data::WeaponDef& w, RoomData& r, int speed) {
     int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
-    int16_t ang = s_player.aimAngle;
+    int16_t ang = attackAimAngle(r);
     fx32 c = fxCos(ang), s = fxSin(ang);
     int needleReach = wRayReach(r, px, py, c, s, 32, 4);
     g_audio.playSfx(SfxId::stab);
@@ -786,7 +786,7 @@ void wFrostNeedle(const Data::WeaponDef& w, RoomData& r, int speed) {
 
 void wThunderRod(const Data::WeaponDef& w, RoomData& r) {
     int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
-    int16_t ang = s_player.aimAngle;
+    int16_t ang = attackAimAngle(r);
     fx32 c = fxCos(ang), s = fxSin(ang);
     int boltLen = wRayReach(r, px, py, c, s, w.range, 4);
     int endX = px + toInt(c * boltLen), endY = py + toInt(s * boltLen);
@@ -832,7 +832,7 @@ void wNecromancy(const Data::WeaponDef& w, int slotIdx, RoomData& r) {
 
 void wFireRanged(const Data::WeaponDef& w, int slotIdx, RoomData& r) {
     std::string_view id(w.id);
-    int16_t ang = s_player.aimAngle;
+    int16_t ang = attackAimAngle(r);
 
     if (id == "starstring_bow" || id == "eclipse_bow" || w.style == WStyle::comet_shot) g_audio.playSfx(SfxId::bow_draw);
     else if (id == "thunder_rod" || id == "spark_wand") g_audio.playSfx(SfxId::lightning);

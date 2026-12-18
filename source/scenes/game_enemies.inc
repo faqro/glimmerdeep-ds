@@ -367,8 +367,8 @@ ITCM_CODE static void updateEnemyProjectile(Projectile& pr, RoomData& r) {
     }
 
     fx32 prevX = pr.xFx, prevY = pr.yFx;
-    pr.xFx += pr.vxFx;
-    pr.yFx += pr.vyFx;
+    pr.xFx += warpVel(pr.vxFx);
+    pr.yFx += warpVel(pr.vyFx);
     int px = toInt(pr.xFx), py = toInt(pr.yFx);
     int tx = px / TILE_SIZE, ty = py / TILE_SIZE;
     if (px < 0 || py < 0 || isTileSolid(r, tx, ty)) {
@@ -905,7 +905,7 @@ ITCM_CODE static void enemySeparation(RoomData& r) {
 
 // Updates every enemy in the room; returns the number still alive.
 static int updateRoomEnemies(RoomData& r) {
-    s_eDt = (s_frame % 3 == 2) ? 16 : 17;
+    s_eDt = warpDt((s_frame % 3 == 2) ? 16 : 17);
     s_eTimeMs += s_eDt;
     int dt = s_eDt;
     bool buzz = false;
