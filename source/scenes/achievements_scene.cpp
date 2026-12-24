@@ -26,24 +26,26 @@ void drawList() {
     Gfx::clearText(false);
     char buf[48];
     Gfx::drawTextCentered(false, 1, "ACHIEVEMENTS", Gfx::COL_PINK);
-    std::snprintf(buf, sizeof(buf), "%d / %d UNLOCKED", Ach::unlockedCount(), (int)Ach::COUNT);
+    std::snprintf(buf, sizeof(buf), "%d / %d UNLOCKED", Ach::unlockedCount(), (int)Ach::VISIBLE_COUNT);
     Gfx::drawTextCentered(false, 2, buf, Gfx::COL_YELLOW);
 
     if (s_sel < s_top) s_top = s_sel;
     if (s_sel >= s_top + VISIBLE) s_top = s_sel - VISIBLE + 1;
     for (int i = 0; i < VISIBLE; i++) {
         const int idx = s_top + i;
-        if (idx >= Ach::COUNT) break;
-        const bool done = Ach::isUnlocked((Ach::Id)idx);
+        if (idx >= Ach::VISIBLE_COUNT) break;
+        const Ach::Id id = Ach::visibleId(idx);
+        const bool done = Ach::isUnlocked(id);
         const bool sel = idx == s_sel;
-        std::snprintf(buf, sizeof(buf), "%c[%c] %s", sel ? '>' : ' ', done ? 'X' : ' ', Ach::DEFS[idx].name);
+        std::snprintf(buf, sizeof(buf), "%c[%c] %s", sel ? '>' : ' ', done ? 'X' : ' ', Ach::DEFS[id].name);
         Gfx::drawText(false, 1, LIST_TY + i, buf, sel ? Gfx::COL_YELLOW : (done ? Gfx::COL_MINT : Gfx::COL_GRAY));
     }
     if (s_top > 0) Gfx::drawText(false, 30, LIST_TY, "^", Gfx::COL_PURPLE);
-    if (s_top + VISIBLE < Ach::COUNT) Gfx::drawText(false, 30, LIST_TY + VISIBLE - 1, "v", Gfx::COL_PURPLE);
+    if (s_top + VISIBLE < Ach::VISIBLE_COUNT) Gfx::drawText(false, 30, LIST_TY + VISIBLE - 1, "v", Gfx::COL_PURPLE);
 
     // Selected achievement: description word-wrapped to the screen width
-    const char* desc = Ach::DEFS[s_sel].desc;
+    const Ach::Id selId = Ach::visibleId(s_sel);
+    const char* desc = Ach::DEFS[selId].desc;
     int line = 0;
     while (*desc && line < DESC_LINES) {
         int len = (int)std::strlen(desc);
@@ -60,15 +62,15 @@ void drawList() {
         line++;
     }
 
-    if (s_sel == Ach::PERSISTENT) {
+    if (selId == Ach::PERSISTENT) {
         std::snprintf(buf, sizeof(buf), "Deaths: %u / 100", (unsigned)g_save.totalDeaths());
         Gfx::drawText(false, 2, 20, buf, Gfx::COL_WHITE);
-    } else if (s_sel == Ach::PINCUSHION) {
+    } else if (selId == Ach::PINCUSHION) {
         std::snprintf(buf, sizeof(buf), "Stabs: %u / 50", (unsigned)g_save.spikeStabs());
         Gfx::drawText(false, 2, 20, buf, Gfx::COL_WHITE);
     }
-    Gfx::drawText(false, 2, 21, Ach::isUnlocked((Ach::Id)s_sel) ? "UNLOCKED" : "LOCKED",
-                  Ach::isUnlocked((Ach::Id)s_sel) ? Gfx::COL_MINT : Gfx::COL_GRAY);
+    Gfx::drawText(false, 2, 21, Ach::isUnlocked(selId) ? "UNLOCKED" : "LOCKED",
+                  Ach::isUnlocked(selId) ? Gfx::COL_MINT : Gfx::COL_GRAY);
 }
 
 void drawButtons() {
@@ -81,7 +83,7 @@ void drawButtons() {
 void moveSel(int delta) {
     int n = s_sel + delta;
     if (n < 0) n = 0;
-    if (n >= Ach::COUNT) n = Ach::COUNT - 1;
+    if (n >= Ach::VISIBLE_COUNT) n = Ach::VISIBLE_COUNT - 1;
     if (n == s_sel) return;
     s_sel = n;
     g_audio.playSfx(SfxId::swing);

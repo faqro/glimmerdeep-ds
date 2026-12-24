@@ -91,7 +91,7 @@ static WindStreak s_windStreaks[MAX_WIND_STREAKS];
 static uint32_t s_floorWeatherElapsedMs = 0;
 static uint32_t s_roomWeatherOffsets[GRID_SIZE][GRID_SIZE];
 static int s_roomWindTimers[GRID_SIZE][GRID_SIZE];
-static int s_acidRainDmgTimerMs = 3500;
+static int s_acidRainDmgTimerMs = 7000;
 static int s_playerWindSlowMs = 0;
 static int s_playerHitFlashMs = 0;
 
@@ -237,8 +237,8 @@ static int s_camXQ8 = 0, s_camYQ8 = 0, s_camRoomKey = -1;
 static bool s_runEnding = false;
 static uint32_t s_floorSerial = 0; // bumped whenever the floor is replaced mid-frame
 static int s_roomsCompletedPrior = 0; // rooms completed on earlier floors of this run
-// Per-run achievement flags (Ach::FRUGAL / PACIFIST / NO_HEAL / SOLO_FULL_CLEAR)
-static bool s_runBought = false, s_runHurtEnemy = false, s_runHealed = false, s_runSkippedRoom = false;
+// Per-run achievement flags (Ach::FRUGAL / NO_HEAL / SOLO_FULL_CLEAR)
+static bool s_runBought = false, s_runHealed = false, s_runSkippedRoom = false;
 
 // Every room on the floor visited and cleared (puzzle/secret rooms solved too)
 static bool isFloorFullyCompleted(const FloorData& f) {
@@ -287,7 +287,7 @@ static int enemySpawnInTotalMs(const EnemySpawn& e);
 
 static void initFloorWeather() {
     s_floorWeatherElapsedMs = 0;
-    s_acidRainDmgTimerMs = 3500;
+    s_acidRainDmgTimerMs = 7000;
     s_playerWindSlowMs = 0;
     for (auto& d : s_rainDrops) d.active = false;
     for (auto& w : s_windStreaks) w.active = false;
@@ -320,6 +320,7 @@ static void initFloorWeather() {
 
 static bool isRoomAcidRainActive(int gx, int gy) {
     if (s_floor.levelIndex != 5) return false;
+    if (s_floor.rooms[gy][gx].type == RoomType::boss) return false;
     uint32_t off = s_roomWeatherOffsets[gy][gx];
     return ((s_floorWeatherElapsedMs + off) % 60000u) < 15000u;
 }
@@ -847,7 +848,6 @@ static void advanceFloor() {
         Ach::unlock(Ach::SOLO_CHAMPION);
         if (s_player.runElapsedMs < 1800000u) Ach::unlock(Ach::SPEEDRUNNER);
         if (!s_runBought) Ach::unlock(Ach::FRUGAL);
-        if (!s_runHurtEnemy) Ach::unlock(Ach::PACIFIST);
         if (!s_runHealed) Ach::unlock(Ach::NO_HEAL);
         if (!s_runSkippedRoom) Ach::unlock(Ach::SOLO_FULL_CLEAR);
         if (s_runEnding) return;
@@ -1639,7 +1639,7 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
     s_prevShards = 0;
     s_totalShards = 0;
     s_roomsCompletedPrior = 0;
-    s_runBought = s_runHurtEnemy = s_runHealed = s_runSkippedRoom = false;
+    s_runBought = s_runHealed = s_runSkippedRoom = false;
     s_runEnding = false;
     s_toastMs = 0;
     s_prompt[0] = '\0';
@@ -2050,7 +2050,7 @@ void gameSceneUpdate() {
     // Floor Weather (Level 1 rain, Level 2 gusts of wind, Level 6 acid rain): game_world.inc
     {
         bool rainOn = worldUpdateWeather(warpDt(DT_MS));
-        g_audio.updateAmbient(rainOn, s_hasBuzzingEnemy);
+        g_audio.updateAmbient(rainOn, s_hasBuzzingEnemy, isRoomAcidRainActive(s_player.gx, s_player.gy));
     }
 
     if (s_player.attackCooldownMs > 0) s_player.attackCooldownMs -= DT_MS;

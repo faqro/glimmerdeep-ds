@@ -43,6 +43,7 @@ enum class SfxId : uint8_t {
     flamethrower,
     laser_loop,
     rain_loop,
+    acid_rain_loop,
     cicada_loop,
     // SoundSystem.ts WebAudio-synth tones (pre-rendered): swing/hit/pickup above map to playSwing/playHit/playPickup
     shoot,        // playShoot
@@ -63,8 +64,8 @@ public:
     void update();
     void setMusicTrack(MusicTrack track);
     void playSfx(SfxId sfx);
-    void updateAmbient(bool rainActive, bool cicadaActive);
-    void setRainActive(bool active);
+    void updateAmbient(bool rainActive, bool cicadaActive, bool acidRain = false);
+    void setRainActive(bool active, bool acid = false);
     void setCicadaActive(bool active);
     void setFlamethrowerActive(bool active);
     void setLaserActive(bool active);

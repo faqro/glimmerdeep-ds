@@ -19,7 +19,7 @@ enum Id : uint8_t {
     PERSISTENT,
     PINCUSHION,
     FRUGAL,
-    PACIFIST,
+    RETIRED_PACIFIST, // removed achievement; its save bit stays reserved so later achievements keep their bits
     NO_HEAL,
     SPEEDRUNNER,
     SOLO_FULL_CLEAR,
@@ -31,6 +31,10 @@ struct Def {
     const char* name;
     const char* desc;
 };
+
+// Achievements shown on the Achievements screen (the retired slot is skipped)
+constexpr int VISIBLE_COUNT = COUNT - 1;
+inline Id visibleId(int i) { return (Id)(i < RETIRED_PACIFIST ? i : i + 1); }
 
 extern const Def DEFS[COUNT];
 

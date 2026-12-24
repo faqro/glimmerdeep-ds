@@ -21,7 +21,7 @@ const Def DEFS[COUNT] = {
     { "ACH_PERSISTENT", "Persistent", "Die 100 times." },
     { "ACH_PINCUSHION", "Pincushion", "Get stabbed 50 times by spikes." },
     { "ACH_FRUGAL", "Frugal", "Beat the game without buying anything from a merchant." },
-    { "ACH_PACIFIST", "Pacifist", "Beat the game without hurting any enemies yourself." },
+    { "", "", "" }, // retired Pacifist
     { "ACH_NO_HEAL", "No Heal", "Beat the game without healing at all." },
     { "ACH_SPEEDRUNNER", "Speedrunner", "Beat the game in under 30 minutes." },
     { "ACH_SOLO_FULL_CLEAR", "Complete Mastery", "Beat the game while clearing every room in every level." },
@@ -41,7 +41,7 @@ bool isUnlocked(Id id) { return (g_save.achievements() >> id) & 1u; }
 
 int unlockedCount() {
     int n = 0;
-    for (int i = 0; i < COUNT; i++) if (isUnlocked((Id)i)) n++;
+    for (int i = 0; i < COUNT; i++) if (i != RETIRED_PACIFIST && isUnlocked((Id)i)) n++;
     return n;
 }
 

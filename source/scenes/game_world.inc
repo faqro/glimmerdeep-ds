@@ -551,7 +551,7 @@ static bool worldInteract() {
         if (worldChamberShrine(r)) { hasShrine = true; sx = 140; sy = worldChamberShrineY(r); }
         if (hasShrine && !r.healingUsed && iDistSq(px - sx, py - sy) < 32 * 32) {
             r.healingUsed = true;
-            int heal = modIs(Data::LevelModifierId::lunar_bloom) ? 6 : 4;
+            int heal = (worldHasStartPlatform(r) || modIs(Data::LevelModifierId::lunar_bloom)) ? 6 : 4;
             healHp(heal);
             g_audio.playSfx(SfxId::heal);
             worldHealParticles(sx, sy, 0xff5d8f, 10);
@@ -952,11 +952,11 @@ static bool worldUpdateWeather(int dt) {
     if (isAcidRain) {
         s_acidRainDmgTimerMs -= dt;
         if (s_acidRainDmgTimerMs <= 0) {
-            s_acidRainDmgTimerMs = 3500;
+            s_acidRainDmgTimerMs = 7000;
             damagePlayer(1);
         }
     } else {
-        s_acidRainDmgTimerMs = 3500;
+        s_acidRainDmgTimerMs = 7000;
     }
 
     bool showRain = isNormalRain || isAcidRain;

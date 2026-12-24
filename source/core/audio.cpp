@@ -71,6 +71,7 @@ static SfxDef sfxDef(SfxId sfx) {
         case SfxId::flamethrower:   return { SFX_FLAMETHROWERLOOP, 240, 0,   true };
         case SfxId::laser_loop:     return { SFX_LASERLOOP,        220, 0,   true };
         case SfxId::rain_loop:      return { SFX_RAINLOOP,         220, 0,   true };
+        case SfxId::acid_rain_loop: return { SFX_ACIDRAINLOOP,     220, 0,   true };
         case SfxId::cicada_loop:    return { SFX_CICADALOOP,       110, 0,   true };
         default:                    return { SFX_TONE_SWING,       140, 0,   true };
     }
@@ -100,6 +101,7 @@ static LoopFx s_cicada{ SfxId::cicada_loop, 476 };    // 7.97 s
 static LoopFx s_rain{ SfxId::rain_loop, 3010 };       // 50.3 s
 static int s_rainFadeMs = 0; // 0..800, rain fades in/out over 800 ms
 static int s_rainSentVol = -1;
+static bool s_rainAcid = false;
 static LoopFx s_laugh{ SfxId::boss_laugh, 556 };      // 9.30 s
 static uint32_t s_frame = 0;
 static constexpr int RAIN_FADE_TOTAL_MS = 800;
@@ -191,6 +193,7 @@ void AudioSystem::init(bool nitroReady) {
         const bool bankOk = mmInitDefault((char*)"nitro:/soundbank.bin");
         int failed = 0;
         for (mm_word i = 0; i < MSL_NSAMPS; i++) {
+            if (i == SFX_ACIDRAINLOOP) continue; // RAM is tight: only one 1.1 MB rain loop is resident at a time (swapped in updateAmbient)
             if (mmLoadEffect(i) != 0) failed++;
         }
         const struct mallinfo mi = mallinfo();
@@ -286,6 +289,13 @@ void AudioSystem::update() {
         if (s_rainFadeMs < 0) s_rainFadeMs = 0;
     }
     if (s_rain.active || s_rainFadeMs > 0) {
+        const SfxId wantRain = s_rainAcid ? SfxId::acid_rain_loop : SfxId::rain_loop;
+        if (s_rain.sfx != wantRain) {
+            if (s_rain.handle) { mmEffectCancel(s_rain.handle); s_rain.handle = 0; }
+            mmUnloadEffect(sfxDef(s_rain.sfx).id);
+            mmLoadEffect(sfxDef(wantRain).id);
+            s_rain.sfx = wantRain;
+        }
         const int vol = rainVolume();
         if (!s_rain.handle || s_frame >= s_rain.nextFrame) {
             startLoop(s_rain, vol);
@@ -304,7 +314,7 @@ void AudioSystem::playSfx(SfxId sfx) {
     if (!nitroReady_ || g_save.settings().muted) return;
     // Loop effects are driven by their set*Active() state only (SoundSystem has no one-shot for them)
     if (sfx == SfxId::grapple_reel || sfx == SfxId::flamethrower || sfx == SfxId::laser_loop ||
-        sfx == SfxId::rain_loop || sfx == SfxId::cicada_loop || sfx == SfxId::boss_laugh) return;
+        sfx == SfxId::rain_loop || sfx == SfxId::acid_rain_loop || sfx == SfxId::cicada_loop || sfx == SfxId::boss_laugh) return;
     const SfxDef d = sfxDef(sfx);
     if (d.sfxScaled && g_save.settings().sfxVolume == 0) return;
     int idx = static_cast<int>(sfx);
@@ -330,9 +340,10 @@ void AudioSystem::stopAllGameplayLoops() {
     setGrappleReelActive(false);
 }
 
-void AudioSystem::setRainActive(bool active) {
+void AudioSystem::setRainActive(bool active, bool acid) {
     if (!nitroReady_) return;
     s_rain.active = active;
+    if (active) s_rainAcid = acid;
 }
 
 void AudioSystem::setCicadaActive(bool active) { setSimpleLoop(s_cicada, active, nitroReady_); }
@@ -340,8 +351,8 @@ void AudioSystem::setFlamethrowerActive(bool active) { setSimpleLoop(s_flame, ac
 void AudioSystem::setLaserActive(bool active) { setSimpleLoop(s_laser, active, nitroReady_); }
 void AudioSystem::setGrappleReelActive(bool active) { setSimpleLoop(s_grapple, active, nitroReady_); }
 
-void AudioSystem::updateAmbient(bool rainActive, bool cicadaActive) {
-    setRainActive(rainActive);
+void AudioSystem::updateAmbient(bool rainActive, bool cicadaActive, bool acidRain) {
+    setRainActive(rainActive, acidRain);
     setCicadaActive(cicadaActive);
 }
 
