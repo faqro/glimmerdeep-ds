@@ -320,7 +320,10 @@ static void initFloorWeather() {
 
 static bool isRoomAcidRainActive(int gx, int gy) {
     if (s_floor.levelIndex != 5) return false;
-    if (s_floor.rooms[gy][gx].type == RoomType::boss) return false;
+    switch (s_floor.rooms[gy][gx].type) {
+        case RoomType::boss: case RoomType::puzzle: case RoomType::merchant: case RoomType::healing: case RoomType::event: case RoomType::treasure: return false;
+        default: break;
+    }
     uint32_t off = s_roomWeatherOffsets[gy][gx];
     return ((s_floorWeatherElapsedMs + off) % 60000u) < 15000u;
 }

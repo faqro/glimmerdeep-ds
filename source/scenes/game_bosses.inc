@@ -643,7 +643,7 @@ static void bossAiEverheart(BCtx& c) {
                 damagePlayer(std::max(1, c.dmg - 1));
             }
         }
-        if (rad >= 96) p.active = false;
+        if (rad >= 72) p.active = false;
     }
     if (s.pulse2DelayMs >= 0) {
         s.pulse2DelayMs -= c.dt;
@@ -689,11 +689,6 @@ static void bossAiEverheart(BCtx& c) {
             if (c.dist <= 76) {
                 s.tetherMs = 1800;
                 showToast("Everheart tether! Move away to break!", Gfx::COL_PINK);
-            } else if (bossCountMinions(*c.r) < 2) {
-                int sx = clampInt(bx + ((eRand() & 1) ? -24 : 24), 28, 148);
-                int sy = clampInt(by + ((eRand() & 1) ? -20 : 20), 28, 148);
-                bossSpawnMinion(*c.r, "shadow_mote", sx, sy);
-                spawnBurst(sx, sy, bossAccentRgb(c.bi), 8);
             } else {
                 for (auto& p : s.pulses) if (!p.active) { p = BPulse{ true, false, (int16_t)bx, (int16_t)by, 14 * 256 }; break; }
             }
