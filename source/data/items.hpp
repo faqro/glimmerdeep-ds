@@ -22,6 +22,7 @@ enum class StatusEffectId : uint8_t {
     fragile,
     blinded,
     acid_burning,
+    fireproof,
     COUNT
 };
 
@@ -55,7 +56,7 @@ struct StatusEffectMeta {
     uint16_t color15;
 };
 
-inline constexpr std::array<ConsumableDef, 23> CONSUMABLES = {{
+inline constexpr std::array<ConsumableDef, 24> CONSUMABLES = {{
     { "heartdew_potion", "Heartdew Potion", Rarity::common, "Restores 4 HP. One use.", 1, "item_heartdew_potion", 16, false },
     { "syringe", "Syringe", Rarity::common, "Shoot to heal an ally 1.5 hearts (solo: heals self).", 1, "item_syringe", 12, false },
     { "star_bomb", "Star Bomb", Rarity::common, "Explodes for 10 AoE dmg & opens secret walls.", 1, "item_star_bomb", 14, false },
@@ -79,6 +80,7 @@ inline constexpr std::array<ConsumableDef, 23> CONSUMABLES = {{
     { "necromancy_altar", "Necromancy Altar", Rarity::super_rare, "Revives all allies/self", 1, "item_necromancy_altar", 52, true },
     { "lucky_backpack", "Lucky Backpack", Rarity::super_rare, "Gives you what you need most.", 1, "item_lucky_backpack", 48, true },
     { "pocket_watch", "Pocket Watch", Rarity::rare, "Enemies and all projectiles move at quarter speed for 5s.", 1, "item_pocket_watch", 28, false },
+    { "firebreathing", "Firebreathing", Rarity::uncommon, "Immune to lava, acid & burns 5m", 1, "item_heartdew_potion", 20, false },
 }};
 
 inline constexpr std::array<ArtifactDef, 7> ARTIFACTS = {{
@@ -91,7 +93,7 @@ inline constexpr std::array<ArtifactDef, 7> ARTIFACTS = {{
     { "everheart_core", "Everheart Core", Rarity::super_rare, "Blocks hit + heals 2", 3, ArtifactTrigger::hit, "item_everheart_core", 55, true },
 }};
 
-inline constexpr std::array<StatusEffectMeta, 14> STATUS_EFFECTS = {{
+inline constexpr std::array<StatusEffectMeta, 15> STATUS_EFFECTS = {{
     { StatusEffectId::moonblessed, "Moonblessed", true, 0x7f14 },
     { StatusEffectId::starlit, "Starlit", true, 0x339f },
     { StatusEffectId::featherlight, "Featherlight", true, 0x6fda },
@@ -106,6 +108,7 @@ inline constexpr std::array<StatusEffectMeta, 14> STATUS_EFFECTS = {{
     { StatusEffectId::fragile, "Fragile", false, 0x45df },
     { StatusEffectId::blinded, "Blinded", false, 0x3529 },
     { StatusEffectId::acid_burning, "Acid Burn", false, 0x27f4 },
+    { StatusEffectId::fireproof, "Fireproof", true, 0x0dff },
 }};
 
 inline const ConsumableDef* findConsumable(std::string_view id) {

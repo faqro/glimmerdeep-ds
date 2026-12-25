@@ -199,7 +199,7 @@ namespace {
 
 constexpr int MENU_BTN_COUNT = 5;
 const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
-constexpr const char* GAME_VERSION = "v1.11.3";
+constexpr const char* GAME_VERSION = "v1.11.4";
 
 constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 4, BTN_STEP = 3;
 

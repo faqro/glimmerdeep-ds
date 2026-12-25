@@ -834,7 +834,7 @@ static void worldUpdate(int dt) {
         bool shouldDmg = h.tickMs <= 0;
         if (s_roomEntryGraceMs <= 0 && s_grapplePullMs <= 0 && s_lanceMs <= 0 && iDistSq(px - h.x, py - h.y) < 8 * 8) { // mid-grapple flight passes over lava / acid
             addStatus(s_player, isAcidLavaFloor() ? Data::StatusEffectId::acid_burning : Data::StatusEffectId::burning, 3000);
-            if (shouldDmg) {
+            if (shouldDmg && !hasStatus(s_player, StatusId::fireproof)) {
                 damagePlayer(1);
                 h.tickMs = 900;
             }
@@ -953,7 +953,7 @@ static bool worldUpdateWeather(int dt) {
         s_acidRainDmgTimerMs -= dt;
         if (s_acidRainDmgTimerMs <= 0) {
             s_acidRainDmgTimerMs = 7000;
-            damagePlayer(1);
+            if (!hasStatus(s_player, StatusId::fireproof)) damagePlayer(1);
         }
     } else {
         s_acidRainDmgTimerMs = 7000;

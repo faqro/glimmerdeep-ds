@@ -323,6 +323,13 @@ static void useConsumable(int slotIdx) {
         sfxHeal();
         itemBurst(px, py, 0x6ef3ff, 10);
         showToast("Starward: Deflecting bolts (15s)!", Gfx::COL_SKY);
+    } else if (cid == "firebreathing") {
+        addStatus(s_player, StatusId::fireproof, 300000);
+        s_player.statuses[(int)Data::StatusEffectId::burning].remainingMs = 0;
+        s_player.statuses[(int)Data::StatusEffectId::acid_burning].remainingMs = 0;
+        sfxHeal();
+        itemBurst(px, py, 0xff7a1a, 12);
+        showToast("Fireproof: immune to lava & acid (5m)!", Gfx::COL_ORANGE);
     } else if (cid == "starlight_flask") {
         setFullHp();
         addStatus(s_player, StatusId::starward, 15000);

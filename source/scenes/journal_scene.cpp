@@ -4,6 +4,7 @@
 #include "../core/audio.hpp"
 #include "../core/save.hpp"
 #include "../data/enemies.hpp"
+#include "../data/biomes.hpp"
 #include "../data/weapons.hpp"
 #include "../data/items.hpp"
 #include "../gfx/font.hpp"
@@ -119,13 +120,33 @@ void sortByRarity(Entry* arr, int n) {
 }
 
 // Encountered entries first (in discovery order; items by rarity then discovery order), then the rest
+// First level (1-based) whose enemy or elite pool contains the enemy; unlisted enemies sort last
+int firstLevel(const char* id) {
+    for (const auto& b : Data::BIOMES) {
+        for (int k = 0; k < b.enemyPoolCount; k++) if (std::strcmp(b.enemyPool[k], id) == 0) return b.level;
+        for (int k = 0; k < b.elitePoolCount; k++) if (std::strcmp(b.elitePool[k], id) == 0) return b.level;
+    }
+    return 99;
+}
+
+bool enemyBefore(int a, int b) {
+    int la = firstLevel(Data::ENEMIES[a].id), lb = firstLevel(Data::ENEMIES[b].id);
+    if (la != lb) return la < lb;
+    return Data::ENEMIES[a].hp < Data::ENEMIES[b].hp;
+}
 void buildEntries() {
     const JournalSave& j = g_save.journal();
     s_entryCount = 0;
     if (s_cat == CAT_ENEMIES) {
-        for (int i = 0; i < j.enemyOrderCount; i++) s_entries[s_entryCount++] = { j.enemyOrder[i], true, Data::Rarity::common };
         for (int i = 0; i < (int)Data::ENEMIES.size(); i++)
-            if (!g_save.isEnemyDiscovered(i)) s_entries[s_entryCount++] = { (uint8_t)i, false, Data::Rarity::common };
+            s_entries[s_entryCount++] = { (uint8_t)i, g_save.isEnemyDiscovered(i), Data::Rarity::common };
+        // Ordered by the first level the enemy appears on, then by health (lowest first)
+        for (int i = 1; i < s_entryCount; i++) {
+            Entry e = s_entries[i];
+            int j2 = i - 1;
+            while (j2 >= 0 && enemyBefore(e.idx, s_entries[j2].idx)) { s_entries[j2 + 1] = s_entries[j2]; j2--; }
+            s_entries[j2 + 1] = e;
+        }
     } else if (s_cat == CAT_BOSSES) {
         for (int i = 0; i < j.bossOrderCount; i++) s_entries[s_entryCount++] = { j.bossOrder[i], true, Data::Rarity::common };
         for (int i = 0; i < (int)Data::BOSSES.size(); i++)

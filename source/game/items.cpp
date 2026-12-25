@@ -11,7 +11,7 @@ static void removeFromOrder(PlayerState& p, int id);
 
 void addStatus(PlayerState& p, StatusId id, int32_t durationMs) {
     const bool isBurn = id == StatusId::burning || id == StatusId::acid_burning;
-    if (isBurn && hasStatus(p, StatusId::giant)) return;
+    if (isBurn && (hasStatus(p, StatusId::giant) || hasStatus(p, StatusId::fireproof))) return;
     if (isBurn) {
         // Fire and acid burns are mutually exclusive: the most recent one wins
         const StatusId other = id == StatusId::burning ? StatusId::acid_burning : StatusId::burning;

@@ -384,7 +384,7 @@ void drawTopText(const View& v) {
         shown++;
     }
 
-    if (g_save.settings().speedrunCounter) {
+    if (g_save.settings().speedrunCounter && !v.paused && !v.shopOpen && !v.mapExpanded) {
         uint32_t total = v.runElapsedMs;
         char* o = putUInt(buf, total / 60000, 2);
         *o++ = ':';
@@ -392,7 +392,7 @@ void drawTopText(const View& v) {
         *o++ = '.';
         o = putUInt(o, total % 1000, 3);
         *o = '\0';
-        Gfx::drawText(false, 0, 22, buf, Gfx::COL_YELLOW);
+        Gfx::drawText(true, 23, 22, buf, Gfx::COL_YELLOW);
     }
 
     int toastRow = 1;
