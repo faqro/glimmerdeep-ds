@@ -18,13 +18,24 @@ NITROFSDIR	:= nitrofs
 
 DEFINES		:=
 
-ARM7ELF		:= $(BLOCKSDS)/sys/arm7/main_core/arm7_maxmod.elf
+ARM7ELF		:= $(BLOCKSDS)/sys/arm7/main_core/arm7_dswifi_maxmod.elf
 
-LIBS		:= -lnds9 -lmm9
-LIBDIRS		+= $(BLOCKSDS)/libs/libnds $(BLOCKSDS)/libs/maxmod
+# Unpack the prebuilt Wiistero DS pack from wiistero/ into build/wiistero/ before compiling.
+WIISTERO_MK := build/wiistero/wiistero.mk
+ifneq ($(filter clean,$(MAKECMDGOALS)),clean)
+ifeq ($(shell bash tools/unpack_wiistero.sh >&2 && echo ok),ok)
+include $(WIISTERO_MK)
+else
+$(error Failed to unpack Wiistero DS pack from wiistero/)
+endif
+endif
 
-CFLAGS		+= -O2 -Wall -Wextra -Wno-unused-parameter
-CXXFLAGS	+= -O2 -std=c++20 -Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtti
+LIBS		:= $(WIISTERO_LIBS) -lmm9 -lnds9
+LIBDIRS		+= $(BLOCKSDS)/libs/libnds $(BLOCKSDS)/libs/maxmod $(BLOCKSDS)/libs/dswifi
+
+CFLAGS		+= -O2 -Wall -Wextra -Wno-unused-parameter -D_DEFAULT_SOURCE
+CXXFLAGS	+= -O2 -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -fexceptions -fno-rtti $(WIISTERO_CXXFLAGS)
+LDFLAGS		+= $(WIISTERO_LDFLAGS)
 
 include $(BLOCKSDS)/sys/default_makefiles/rom_arm9/Makefile
 

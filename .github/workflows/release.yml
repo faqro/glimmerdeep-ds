@@ -18,6 +18,31 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Ensure archive tools are available
+        run: |
+          if ! command -v xz >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y --no-install-recommends xz-utils tar ca-certificates
+          fi
+
+      - name: Unpack prebuilt Wiistero DS pack from wiistero/
+        run: bash tools/unpack_wiistero.sh
+
+      # Optional TURN relay for co-op: set the TURN_CREDENTIALS_URL repository variable (Settings > Secrets and variables >
+      # Actions > Variables) to the URL of the turn-credentials Worker, the same value the Phaser version gets as
+      # VITE_TURN_CREDENTIALS_URL. The game fetches short-lived TURN credentials from it at run time, so no TURN secret is
+      # baked into the build. Without the variable the game is built with the default STUN servers only.
+      - name: Write TURN credentials URL
+        env:
+          TURN_CREDENTIALS_URL: ${{ vars.TURN_CREDENTIALS_URL }}
+        run: |
+          if [ -n "$TURN_CREDENTIALS_URL" ]; then
+            printf '#define GD_TURN_CREDENTIALS_URL "%s"\n' "$TURN_CREDENTIALS_URL" > source/net/turn_config.hpp
+            echo "TURN credentials URL written"
+          else
+            echo "No TURN_CREDENTIALS_URL variable set; building with STUN only"
+          fi
+
       - name: Build glimmerdeep.nds (flashcart) and glimmerdeep-emu.nds (emulator)
         run: |
           make -j"$(nproc)"

@@ -12,7 +12,9 @@ enum class SceneId : uint8_t {
     gameover,
     credits,
     achievements,
-    nameentry
+    nameentry,
+    coop,
+    lobby
 };
 
 struct RunResult {
@@ -33,8 +35,10 @@ public:
     void start(SceneId id);
     // tutorialReturnToMenu: tutorial started from Settings > REPLAY TUTORIAL returns to the menu when finished/skipped
     void startNewRun(bool tutorial, uint32_t seed, bool tutorialReturnToMenu = false);
+    void startMultiplayerRun(uint32_t seed, int levelIndex);
     // Solo victory goes straight to the credits (CreditsScene), defeat to the game-over screen
     void finishRun(const RunResult& res);
+    void finishMultiplayerRun(const RunResult& res);
     // Tutorial exit door / SKIP: marks the tutorial complete, then menu (replay) or a fresh floor-1 run
     void finishTutorial();
     void update();
@@ -89,8 +93,17 @@ void menuSceneUpdate();
 void menuSceneRender();
 
 void gameSceneEnter(bool tutorial, uint32_t seed);
+void gameSceneEnterMp(uint32_t seed, int levelIndex);
 void gameSceneUpdate();
 void gameSceneRender();
+
+void coopSceneEnter();
+void coopSceneUpdate();
+void coopSceneRender();
+
+void lobbySceneEnter();
+void lobbySceneUpdate();
+void lobbySceneRender();
 
 void journalSceneEnter();
 void journalSceneUpdate();

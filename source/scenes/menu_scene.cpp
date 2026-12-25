@@ -3,6 +3,7 @@
 #include "../core/input.hpp"
 #include "../core/audio.hpp"
 #include "../core/save.hpp"
+#include "../net/online_gate.hpp"
 #include "../game/achievements.hpp"
 #include "../core/rng.hpp"
 #include "../gfx/font.hpp"
@@ -18,29 +19,54 @@ SceneManager g_scenes;
 
 void SceneManager::start(SceneId id) {
     g_save.flushIfDirty();
+    if (id != SceneId::coop && id != SceneId::lobby && id != SceneId::game) {
+        Net::shutdownIfActive();
+        g_audio.setOnlineMode(false);
+    }
     current_ = id;
     SceneUi::resetBackdrop();
     g_audio.stopAllGameplayLoops();
     switch (id) {
-        case SceneId::menu:        menuSceneEnter(); break;
-        case SceneId::journal:     SceneUi::setSplash(false); journalSceneEnter(); break;
-        case SceneId::leaderboard: SceneUi::setSplash(false); leaderboardSceneEnter(); break;
-        case SceneId::settings:    SceneUi::setSplash(false); settingsSceneEnter(); break;
-        case SceneId::gameover:    SceneUi::setSplash(false); gameoverSceneEnter(); break;
-        case SceneId::credits:     creditsSceneEnter(); break;
+        case SceneId::menu:         menuSceneEnter(); break;
+        case SceneId::journal:      SceneUi::setSplash(false); journalSceneEnter(); break;
+        case SceneId::leaderboard:  SceneUi::setSplash(false); leaderboardSceneEnter(); break;
+        case SceneId::settings:     SceneUi::setSplash(false); settingsSceneEnter(); break;
+        case SceneId::gameover:     SceneUi::setSplash(false); gameoverSceneEnter(); break;
+        case SceneId::credits:      creditsSceneEnter(); break;
         case SceneId::achievements: SceneUi::setSplash(false); achievementsSceneEnter(); break;
-        case SceneId::nameentry:   SceneUi::setSplash(false); nameentrySceneEnter(); break;
+        case SceneId::nameentry:    SceneUi::setSplash(false); nameentrySceneEnter(); break;
+        case SceneId::coop:         SceneUi::setSplash(false); coopSceneEnter(); break;
+        case SceneId::lobby:        SceneUi::setSplash(false); lobbySceneEnter(); break;
         default: break;
     }
 }
 
 void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturnToMenu) {
+    Net::shutdownIfActive();
+    g_audio.setOnlineMode(false);
     current_ = SceneId::game;
     tutorialReturnToMenu_ = tutorial && tutorialReturnToMenu;
     runUsedCheats_ = g_save.settings().cheatMode != CheatMode::off;
     SceneUi::setSplash(false);
     SceneUi::resetBackdrop();
     gameSceneEnter(tutorial, seed);
+}
+
+void SceneManager::startMultiplayerRun(uint32_t seed, int levelIndex) {
+    current_ = SceneId::game;
+    tutorialReturnToMenu_ = false;
+    runUsedCheats_ = false;
+    SceneUi::setSplash(false);
+    SceneUi::resetBackdrop();
+    gameSceneEnterMp(seed, levelIndex);
+}
+
+void SceneManager::finishMultiplayerRun(const RunResult& res) {
+    lastResult_ = res;
+    lastRunEntered_ = false;
+    lastRunRank_ = -1;
+    g_audio.stopBossLaughLoop();
+    start(res.victory ? SceneId::credits : SceneId::gameover);
 }
 
 int SceneManager::recordAllRuns(uint16_t name) {
@@ -168,40 +194,44 @@ void SceneManager::finishTutorial() {
 
 void SceneManager::update() {
     switch (current_) {
-        case SceneId::menu:        menuSceneUpdate(); break;
-        case SceneId::game:        gameSceneUpdate(); break;
-        case SceneId::journal:     journalSceneUpdate(); break;
-        case SceneId::leaderboard: leaderboardSceneUpdate(); break;
-        case SceneId::settings:    settingsSceneUpdate(); break;
-        case SceneId::gameover:    gameoverSceneUpdate(); break;
-        case SceneId::credits:     creditsSceneUpdate(); break;
+        case SceneId::menu:         menuSceneUpdate(); break;
+        case SceneId::game:         gameSceneUpdate(); break;
+        case SceneId::journal:      journalSceneUpdate(); break;
+        case SceneId::leaderboard:  leaderboardSceneUpdate(); break;
+        case SceneId::settings:     settingsSceneUpdate(); break;
+        case SceneId::gameover:     gameoverSceneUpdate(); break;
+        case SceneId::credits:      creditsSceneUpdate(); break;
         case SceneId::achievements: achievementsSceneUpdate(); break;
-        case SceneId::nameentry:   nameentrySceneUpdate(); break;
+        case SceneId::nameentry:    nameentrySceneUpdate(); break;
+        case SceneId::coop:         coopSceneUpdate(); break;
+        case SceneId::lobby:        lobbySceneUpdate(); break;
     }
 }
 
 void SceneManager::render() {
     switch (current_) {
-        case SceneId::menu:        menuSceneRender(); break;
-        case SceneId::game:        gameSceneRender(); break;
-        case SceneId::journal:     journalSceneRender(); break;
-        case SceneId::leaderboard: leaderboardSceneRender(); break;
-        case SceneId::settings:    settingsSceneRender(); break;
-        case SceneId::gameover:    gameoverSceneRender(); break;
-        case SceneId::credits:     creditsSceneRender(); break;
+        case SceneId::menu:         menuSceneRender(); break;
+        case SceneId::game:         gameSceneRender(); break;
+        case SceneId::journal:      journalSceneRender(); break;
+        case SceneId::leaderboard:  leaderboardSceneRender(); break;
+        case SceneId::settings:     settingsSceneRender(); break;
+        case SceneId::gameover:     gameoverSceneRender(); break;
+        case SceneId::credits:      creditsSceneRender(); break;
         case SceneId::achievements: achievementsSceneRender(); break;
-        case SceneId::nameentry:   nameentrySceneRender(); break;
+        case SceneId::nameentry:    nameentrySceneRender(); break;
+        case SceneId::coop:         coopSceneRender(); break;
+        case SceneId::lobby:        lobbySceneRender(); break;
     }
 }
 
 // ---- MenuScene ----
 namespace {
 
-constexpr int MENU_BTN_COUNT = 5;
-const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
+constexpr int MENU_BTN_COUNT = 6;
+const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "CO-OP", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
 constexpr const char* GAME_VERSION = "v1.11.6";
 
-constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 4, BTN_STEP = 3;
+constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 3, BTN_STEP = 3;
 
 int s_menuFocus = 0;
 bool s_difficultyPrompt = false;
@@ -229,7 +259,7 @@ void dimSplashPalette() {
 void redrawMenuSub() {
     Gfx::clearText(true);
     Gfx::g_renderer.clearSubUi();
-    Gfx::drawTextCentered(true, 2, "GLIMMERDEEP", Gfx::COL_WHITE);
+    Gfx::drawTextCentered(true, 1, "GLIMMERDEEP", Gfx::COL_WHITE);
     if (s_difficultyPrompt) {
         Gfx::drawTextCentered(true, 5, "SELECT DIFFICULTY", Gfx::COL_YELLOW);
         for (int i = 0; i < 3; i++) {
@@ -243,8 +273,7 @@ void redrawMenuSub() {
         SceneUi::drawButton(BTN_TX, BTN_TY0 + i * BTN_STEP, BTN_W, MENU_LABELS[i], i == s_menuFocus);
     }
     if (g_save.settings().showControlHints) {
-        Gfx::drawTextCentered(true, 20, "D-Pad: Navigate", Gfx::COL_GRAY);
-        Gfx::drawTextCentered(true, 21, "A: Select | B: Back", Gfx::COL_GRAY);
+        Gfx::drawTextCentered(true, 22, "D-Pad/A: Select | B: Back", Gfx::COL_GRAY);
     }
     SceneUi::drawTextRight(true, 31, 23, GAME_VERSION, Gfx::COL_GRAY);
 }
@@ -257,10 +286,11 @@ void activateMenu(int idx) {
             s_diffFocus = 1;
             redrawMenuSub();
             break;
-        case 1: g_scenes.start(SceneId::journal); break;
-        case 2: g_scenes.start(SceneId::achievements); break;
-        case 3: g_scenes.start(SceneId::leaderboard); break;
-        case 4: g_scenes.start(SceneId::settings); break;
+        case 1: g_scenes.start(SceneId::coop); break;
+        case 2: g_scenes.start(SceneId::journal); break;
+        case 3: g_scenes.start(SceneId::achievements); break;
+        case 4: g_scenes.start(SceneId::leaderboard); break;
+        case 5: g_scenes.start(SceneId::settings); break;
     }
 }
 

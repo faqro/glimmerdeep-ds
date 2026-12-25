@@ -258,6 +258,7 @@ static void worldBuyShopItem(int idx) {
     if (item.empty()) return;
     s_player.shards = (int16_t)(s_player.shards - entry.price);
     entry.sold = true;
+    netOnShopBuy(r, idx);
     s_runBought = true;
     g_save.discoverItem(entry.itemId);
     SlotAddResult res = addItemToSlots(s_player, item);
@@ -347,6 +348,7 @@ static void resetPuzzleBlocks(RoomData& r, bool playSound) {
         s_blockAnim[i].ms = 0;
     }
     if (playSound) {
+        netOnBlocksReset();
         g_audio.playSfx(SfxId::pickup);
         worldToast("Blocks reset!", 3);
     }
@@ -395,6 +397,7 @@ static void updatePuzzleBlocks(RoomData& r) {
         s_blockAnim[bi] = { (int16_t)bx, (int16_t)by, 110 };
         b.tx = (int8_t)ntx;
         b.ty = (int8_t)nty;
+        netOnBlockMoved(bi, ntx, nty);
         s_blockPushCooldownMs = 210;
         g_audio.playSfx(SfxId::swing);
         checkBlockPuzzleSolved(r);
@@ -519,6 +522,7 @@ static void worldUseAnvil(RoomData& r) {
     }
     item.uses = item.maxUses;
     r.anvilUsed = true;
+    netOnAnvilUsed(r);
     g_audio.playSfx(SfxId::unlock);
     spawnBurst(88, 84, 0xffd275, 14);
     std::snprintf(msg, sizeof(msg), "%.40s fully repaired!", item.name ? item.name : "Item");
@@ -594,6 +598,7 @@ static bool worldInteract() {
                 return true;
             }
             hp.used = true;
+            netOnPillarUsed(r, i);
             buildRoomTilemap();
             healHp(5);
             g_audio.playSfx(SfxId::heal);
@@ -855,7 +860,7 @@ static void worldUpdate(int dt) {
             worldToast("Stabbed by spikes!", 9);
         };
         if (s.state == 0) {
-            if (onGrate) { s.state = 1; s.standMs = 500; }
+            if (onGrate) { s.state = 1; s.standMs = 500; netOnSpikeArmed(i); }
         } else if (s.state == 1) {
             s.standMs = (int16_t)(s.standMs - dt);
             if (s.standMs <= 0) {
@@ -894,6 +899,7 @@ static void worldUpdate(int dt) {
         }
         if (iDistSq(px - l.x, py - l.y) < 14 * 14) {
             l.collected = true;
+            netOnLootPickup(r, l);
             if (l.kind == LootKind::shard) {
                 s_player.shards = (int16_t)(s_player.shards + (l.amount > 0 ? l.amount : 1));
                 g_audio.playSfx(SfxId::pickup);

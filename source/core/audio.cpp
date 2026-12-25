@@ -196,12 +196,48 @@ void AudioSystem::init(bool nitroReady) {
             if (i == SFX_ACIDRAINLOOP) continue; // RAM is tight: only one 1.1 MB rain loop is resident at a time (swapped in updateAmbient)
             if (mmLoadEffect(i) != 0) failed++;
         }
+        sfxLoaded_ = true;
         const struct mallinfo mi = mallinfo();
         const int freeKb = (int)((mi.fordblks + (getHeapLimit() - getHeapEnd())) / 1024);
         std::snprintf(diag_[2], sizeof(diag_[2]), "BANK %s FX FAIL %d/%d", bankOk ? "OK" : "FAIL", failed, (int)MSL_NSAMPS);
         std::snprintf(diag_[3], sizeof(diag_[3]), "FREE RAM %d KB", freeKb);
     }
     applySettings();
+}
+
+void AudioSystem::setOnlineMode(bool on) {
+    if (onlineMode_ == on) return;
+    onlineMode_ = on;
+    if (!nitroReady_) return;
+    if (on) {
+        stopAllGameplayLoops();
+        stopBossLaughLoop();
+        s_bgmPaused = true;
+        s_bgmFile = nullptr;
+        if (streamOpen_) {
+            mmStreamClose();
+            streamOpen_ = false;
+        }
+        for (auto& f : s_bgmFiles) {
+            if (f) { std::fclose(f); f = nullptr; }
+        }
+        currentTrack_ = MusicTrack::none;
+        if (sfxLoaded_) {
+            for (mm_word i = 0; i < MSL_NSAMPS; i++) {
+                mmUnloadEffect(i);
+            }
+            sfxLoaded_ = false;
+        }
+        s_rain.sfx = SfxId::rain_loop;
+        s_rainFadeMs = 0;
+        s_rainSentVol = -1;
+    } else if (!sfxLoaded_) {
+        for (mm_word i = 0; i < MSL_NSAMPS; i++) {
+            if (i == SFX_ACIDRAINLOOP) continue;
+            mmLoadEffect(i);
+        }
+        sfxLoaded_ = true;
+    }
 }
 
 void AudioSystem::setDiagnostics(const char* nitro, const char* argv0) {
@@ -212,7 +248,7 @@ void AudioSystem::setDiagnostics(const char* nitro, const char* argv0) {
 
 void AudioSystem::applySettings() {
     applyBgmVolume();
-    if (!nitroReady_) return;
+    if (!nitroReady_ || onlineMode_) return;
     // Live volume updates for running loops (settingsSystem.onChange in SoundSystem.ts)
     LoopFx* loops[] = { &s_flame, &s_laser, &s_grapple, &s_cicada, &s_laugh };
     for (LoopFx* l : loops) {
@@ -222,7 +258,7 @@ void AudioSystem::applySettings() {
 }
 
 void AudioSystem::setMusicTrack(MusicTrack track) {
-    if (track == currentTrack_) return;
+    if (onlineMode_ || track == currentTrack_) return;
 
     if (currentTrack_ != MusicTrack::none && s_bgmFile) {
         s_trackPos[static_cast<int>(currentTrack_)] = std::ftell(s_bgmFile);
@@ -268,6 +304,7 @@ void AudioSystem::setMusicTrack(MusicTrack track) {
 
 void AudioSystem::update() {
     frameCounter_++;
+    if (onlineMode_) return;
     if (streamOpen_) {
         mmStreamUpdate();
     }
@@ -311,7 +348,7 @@ void AudioSystem::update() {
 }
 
 void AudioSystem::playSfx(SfxId sfx) {
-    if (!nitroReady_ || g_save.settings().muted) return;
+    if (!nitroReady_ || onlineMode_ || g_save.settings().muted) return;
     // Loop effects are driven by their set*Active() state only (SoundSystem has no one-shot for them)
     if (sfx == SfxId::grapple_reel || sfx == SfxId::flamethrower || sfx == SfxId::laser_loop ||
         sfx == SfxId::rain_loop || sfx == SfxId::acid_rain_loop || sfx == SfxId::cicada_loop || sfx == SfxId::boss_laugh) return;
@@ -341,23 +378,24 @@ void AudioSystem::stopAllGameplayLoops() {
 }
 
 void AudioSystem::setRainActive(bool active, bool acid) {
-    if (!nitroReady_) return;
+    if (!nitroReady_ || onlineMode_) return;
     s_rain.active = active;
     if (active) s_rainAcid = acid;
 }
 
-void AudioSystem::setCicadaActive(bool active) { setSimpleLoop(s_cicada, active, nitroReady_); }
-void AudioSystem::setFlamethrowerActive(bool active) { setSimpleLoop(s_flame, active, nitroReady_); }
-void AudioSystem::setLaserActive(bool active) { setSimpleLoop(s_laser, active, nitroReady_); }
-void AudioSystem::setGrappleReelActive(bool active) { setSimpleLoop(s_grapple, active, nitroReady_); }
+void AudioSystem::setCicadaActive(bool active) { if (!onlineMode_) setSimpleLoop(s_cicada, active, nitroReady_); }
+void AudioSystem::setFlamethrowerActive(bool active) { if (!onlineMode_) setSimpleLoop(s_flame, active, nitroReady_); }
+void AudioSystem::setLaserActive(bool active) { if (!onlineMode_) setSimpleLoop(s_laser, active, nitroReady_); }
+void AudioSystem::setGrappleReelActive(bool active) { if (!onlineMode_) setSimpleLoop(s_grapple, active, nitroReady_); }
 
 void AudioSystem::updateAmbient(bool rainActive, bool cicadaActive, bool acidRain) {
+    if (onlineMode_) return;
     setRainActive(rainActive, acidRain);
     setCicadaActive(cicadaActive);
 }
 
 void AudioSystem::startBossLaughLoop() {
-    if (!nitroReady_ || s_laugh.active) return;
+    if (!nitroReady_ || onlineMode_ || s_laugh.active) return;
     s_laugh.active = true;
     startLoop(s_laugh);
 }

@@ -129,6 +129,10 @@ struct EnemySpawn {
     uint8_t uidCh = '0';
     bool dashRingOnEnd = false;
     bool blockedMove = false;
+    // Co-op multiplayer fields (keep compact: 36 * 12 = 432 enemies)
+    char uid[16] = {};
+    int16_t netHitGuardMs = 0;
+    uint32_t netTint = 0;
 };
 
 enum class LootKind : uint8_t { shard = 0, item, heart, chest };
@@ -316,6 +320,11 @@ struct Projectile {
     int16_t lunarSliceMs = 0;
     bool shockBlast = false;
     bool arrow = false;
+    // Co-op multiplayer fields
+    uint32_t netId = 0;
+    int32_t netTxFx = 0;
+    int32_t netTyFx = 0;
+    bool netSynced = false;
 };
 
 struct Particle {
@@ -361,6 +370,7 @@ struct PlayerState {
 
     uint32_t kills = 0;
     uint32_t runElapsedMs = 0;
+    bool downed = false;
 };
 
 } // namespace Game

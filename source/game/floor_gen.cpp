@@ -10,6 +10,7 @@
 #include "../data/weapons.hpp"
 #include "../data/room_templates.hpp"
 #include <cmath>
+#include <cstdio>
 #include <new>
 #include <string_view>
 
@@ -60,9 +61,14 @@ void initRoom(FloorData& out, int gx, int gy, uint32_t seed, RoomType type) {
     r.heightTiles = 11;
 }
 
+int g_genPlayerCount = 1;
+
 EnemySpawn& addEnemy(RoomData& r, const char* defId, int x, int y, int hpRaw, bool elite, bool boss, int attackTimerMs) {
+    const int idx = r.enemyCount;
     EnemySpawn& es = r.enemies[r.enemyCount++];
     es = EnemySpawn{};
+    if (boss) std::snprintf(es.uid, sizeof(es.uid), "boss");
+    else std::snprintf(es.uid, sizeof(es.uid), "%s_%u_%u_%u", r.type == RoomType::elite ? "elite" : "e", (unsigned)(r.gx & 7), (unsigned)(r.gy & 7), (unsigned)(idx & 15));
     es.defId = defId;
     es.x = (int16_t)x;
     es.y = (int16_t)y;
@@ -115,6 +121,7 @@ void populateRoom(RoomData& room, const Data::BiomeDef& biome, int levelIndex, S
         int strengthBase = primaryDef->hp <= 4 ? 4 : primaryDef->hp <= 6 ? 3 : primaryDef->hp <= 9 ? 2 : 1;
         int levelBonus = levelIndex / 2;
         int rawCount = strengthBase + rng.range(0, 1) + levelBonus;
+        rawCount = (rawCount * (g_genPlayerCount + 1) + 1) / 2; // Math.round(raw * (1 + (players - 1) * 0.5))
         int count = rawCount < 1 ? 1 : (rawCount > 9 ? 9 : rawCount);
 
         for (int i = 0; i < count && room.enemyCount < MAX_ROOM_ENEMIES; i++) {
@@ -658,7 +665,8 @@ void generateLevel7(FloorData& out, int levelIndex, uint32_t floorSeed, SeededRa
 
 } // namespace
 
-void generateFloor(FloorData& out, int levelIndex, uint32_t floorSeed) {
+void generateFloor(FloorData& out, int levelIndex, uint32_t floorSeed, int playerCount) {
+    g_genPlayerCount = playerCount < 1 ? 1 : (playerCount > 4 ? 4 : playerCount);
     resetFloor(out, levelIndex, floorSeed);
 
     SeededRandom rng(floorSeed);

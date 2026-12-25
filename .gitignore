@@ -13,6 +13,9 @@ build/
 # Save files
 *.sav
 
+# Generated at build time by CI
+source/net/turn_config.hpp
+
 # Editor / IDE / OS
 compile_commands.json
 .vscode/

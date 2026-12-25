@@ -20,6 +20,7 @@
 #include "../gfx/font.hpp"
 #include "../gfx/renderer.hpp"
 #include "../gfx/asset_ids.hpp"
+#include "../net/net.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -390,7 +391,9 @@ static Particle* newParticle() {
 }
 
 // One particle travelling (dx, dy) px over lifeMs (linear, fading out like Phaser's alpha tween).
+static bool netActive();
 static void emitParticle(int x, int y, int dx, int dy, int lifeMs, uint32_t color, bool star, bool shrink = false) {
+    if (netActive()) return;
     Particle* p = newParticle();
     if (!p) return;
     const int frames = std::max(1, (lifeMs * 60 + 500) / 1000);
@@ -406,9 +409,33 @@ static void emitParticle(int x, int y, int dx, int dy, int lifeMs, uint32_t colo
     p->color = color;
 }
 
+// Forward declarations for co-op multiplayer (game_net.inc)
+static bool netActive();
+static bool netIsRoomAuthority();
+static void netResetTargets();
+static void netTagLoot(RoomData& r, int slot);
+static void netOnLootPickup(RoomData& r, const LootSpawn& l);
+static void netOnCrateBroken(RoomData& r, int cx, int cy);
+static void netOnShopBuy(RoomData& r, int idx);
+static void netOnSpikeArmed(int idx);
+static void netOnBlockMoved(int idx, int ntx, int nty);
+static void netOnBlocksReset();
+static void netOnPillarUsed(RoomData& r, int idx);
+static void netOnAnvilUsed(RoomData& r);
+static bool netRedirectEnemyDamage(RoomData& r, EnemySpawn& e, int dmgQ4);
+static bool netOnLocalZeroHp();
+static void netUpdateSyncedProjectile(Projectile& pr);
+static int netUpdateFollowerEnemies(RoomData& r, int dt);
+static void netAssignFloorLootUids();
+static void netSetupCallbacks();
+static void netUpdate(int dt);
+static void netDrawRemotePlayers(int camX, int camY);
+
 // Phaser GameScene.spawnParticles: star/spark alternate (even index = star), each flies 10..26px in a random direction and fades
 // over 280ms. The DS always uses the 'reduced' particle quality: half the count (min 1).
+// Online mode skips decorative particle bursts to save ARM9 cycles for Wiistero.
 static void spawnBurst(int x, int y, uint32_t color, int count) {
+    if (netActive()) return;
     const int n = std::max(1, count / 2);
     for (int i = 0; i < n; i++) {
         const int16_t ang = (int16_t)(partRand() & 0x7FFF);
@@ -705,6 +732,7 @@ static void resetTransientEffects() {
 
 static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
     s_solidRoom = nullptr;
+    netResetTargets();
     syncAnvilDoors();
     // Pending journal progress is written here (room changes already hitch), but at most every 30 s: an SD / EEPROM / flash write
     // blocks for 80 ms .. 1 s on real hardware. Pausing, run end and scene changes always flush.
@@ -957,6 +985,7 @@ static void damageSkeleton(SummonedSkeleton& sk, int dmg) {
 }
 
 static void onPlayerZeroHp() {
+    if (netOnLocalZeroHp()) return;
     if (s_isTutorial) {
         const RoomData& tr = curRoom();
         setFullHp();
@@ -1379,6 +1408,7 @@ static void handleInteract() {
 
 #include "game_enemies.inc"
 #include "game_bosses.inc"
+#include "game_net.inc"
 
 static void showFloorToast() {
     if (s_isTutorial) {
@@ -1620,9 +1650,23 @@ static void updatePlayerMotion(RoomData& r) {
     movePlayerBody(r, vx, vy);
 }
 
-void gameSceneEnter(bool tutorial, uint32_t seed) {
+static void gameSceneEnterImpl(bool tutorial, uint32_t seed, int levelIndex, bool multiplayer) {
     Gfx::invalidateTextCache();
     s_player = PlayerState{};
+    s_mp = multiplayer;
+    s_mpPstateMs = 0;
+    s_mpRsyncMs = 0;
+    s_mpEnding = false;
+    s_netHostLost = false;
+    s_netWasAuthority = false;
+    s_netContactCdMs = 0;
+    s_netBossHitCdMs = 0;
+    s_netLastX = 0;
+    s_netLastY = 0;
+    s_remote.clear();
+    s_netLootUids.clear();
+    netResetTargets();
+    if (multiplayer) netSetupCallbacks();
     for (auto& p : s_projs) p = Projectile{};
     for (auto& pt : s_parts) pt = Particle{};
     s_isTutorial = tutorial;
@@ -1683,16 +1727,31 @@ void gameSceneEnter(bool tutorial, uint32_t seed) {
         generateTutorialFloor(s_floor, seed);
         initFloorWeather();
         enterRoom(s_floor.startGx, s_floor.startGy, 5, 5);
-    } else if (testerOn) {
+    } else if (testerOn && !multiplayer) {
         generateTestFloor(s_floor, seed);
         initFloorWeather();
         enterRoom(0, 2, 10, 25);
     } else {
-        generateFloor(s_floor, 0, seed);
-        initFloorWeather();
-        enterRoom(s_floor.startGx, s_floor.startGy, 5, 5);
+        const int players = multiplayer ? std::max(1, (int)Net::g_net.players.size()) : 1;
+        generateFloor(s_floor, levelIndex, seed, players);
+        if (multiplayer) {
+            s_mpFloorSeed = seed;
+            netAssignFloorLootUids();
+        } else {
+            initFloorWeather();
+        }
+        if (levelIndex == 6) enterRoomPx(s_floor.startGx, s_floor.startGy, 64, 72);
+        else enterRoom(s_floor.startGx, s_floor.startGy, 5, 5);
     }
     showFloorToast();
+}
+
+void gameSceneEnter(bool tutorial, uint32_t seed) {
+    gameSceneEnterImpl(tutorial, seed, 0, false);
+}
+
+void gameSceneEnterMp(uint32_t seed, int levelIndex) {
+    gameSceneEnterImpl(false, seed, levelIndex, true);
 }
 
 void gameSceneUpdate() {
@@ -1724,6 +1783,7 @@ void gameSceneUpdate() {
     }
 
     if (s_paused) {
+        if (netActive()) netUpdate(DT_MS);
         if (g_input.attackDown()) { // B closes the pause menu like it closes the shop / map
             s_paused = false;
             s_attackLatch = true;
@@ -2054,8 +2114,8 @@ void gameSceneUpdate() {
             }
         }
     }
-    // Floor Weather (Level 1 rain, Level 2 gusts of wind, Level 6 acid rain): game_world.inc
-    {
+    // Floor Weather (Level 1 rain, Level 2 gusts of wind, Level 6 acid rain): skipped in online mode for performance.
+    if (!netActive()) {
         bool rainOn = worldUpdateWeather(warpDt(DT_MS));
         g_audio.updateAmbient(rainOn, s_hasBuzzingEnemy, isRoomAcidRainActive(s_player.gx, s_player.gy));
     }
@@ -2132,16 +2192,26 @@ void gameSceneUpdate() {
             pr.active = false;
             continue;
         }
+        if (pr.netSynced) {
+            netUpdateSyncedProjectile(pr);
+            continue;
+        }
         if (!pr.fromPlayer) { updateEnemyProjectile(pr, r); continue; }
 
         updatePlayerProjectile(pr, r);
     }
 
     // Update enemies & check room clear (regular enemy AI lives in game_enemies.inc)
-    if (r.isTestRoom) updateTestRoomEnemies(r);
-    bossFrameUpdate(r, PROJ_DT);
-    int aliveCount = updateRoomEnemies(r);
-    updateBossSupplyDrops(r, DT_MS);
+    int aliveCount = 0;
+    if (netActive() && !netIsRoomAuthority()) {
+        aliveCount = netUpdateFollowerEnemies(r, PROJ_DT);
+    } else {
+        if (r.isTestRoom) updateTestRoomEnemies(r);
+        bossFrameUpdate(r, PROJ_DT);
+        aliveCount = updateRoomEnemies(r);
+        updateBossSupplyDrops(r, DT_MS);
+    }
+    netUpdate(DT_MS);
 
     // Update summoned skeletons (Black Staff)
     {
@@ -2301,6 +2371,9 @@ static void drawTimeWarpVignette() {
 }
 
 void gameSceneRender() {
+    // Heavy online-mode optimization: render at 30 Hz (every 2nd frame) so the 67 MHz ARM9 gives
+    // more CPU time to Wiistero's TLS/DTLS/ICE/SCTP cothreads. Singleplayer renders every frame.
+    if (netActive() && (s_frame & 1u)) return;
     RoomData& r = curRoom();
     int roomW = r.widthTiles * TILE_SIZE;
     int roomH = r.heightTiles * TILE_SIZE;
@@ -2352,7 +2425,9 @@ void gameSceneRender() {
     Gfx::g_renderer.setPlayerTintRgb(pTint);
     bool isGiant = hasStatus(s_player, StatusId::giant);
 
-    // Top Screen OAM: Player + Aim Reticle + Melee Slash Arc
+    // Top Screen OAM: Remote co-op players + Local Player + Aim Reticle + Melee Slash Arc
+    netDrawRemotePlayers(camX, camY);
+    Gfx::g_renderer.setPlayerTintRgb(pTint);
     int sx = px - camX;
     int sy = py - camY;
     Gfx::g_renderer.drawTopPlayer(sx, sy, s_player.animFrame, s_player.flipX, (s_playerHitFlashMs > 0), isGiant);
@@ -2787,8 +2862,8 @@ void gameSceneRender() {
     // Room Puzzle Sprites (game_world.inc)
     worldRenderPuzzle(camX, camY);
 
-    // Weather streaks are drawn last so they are the first sprites dropped when the 128-entry OAM fills up
-    {
+    // Weather streaks are drawn last so they are the first sprites dropped when the 128-entry OAM fills up (disabled online)
+    if (!netActive()) {
         bool isAcid = isRoomAcidRainActive(s_player.gx, s_player.gy);
         for (const auto& d : s_rainDrops) {
             if (!d.active) continue;
@@ -2801,7 +2876,7 @@ void gameSceneRender() {
     }
 
     // Must be submitted before endFrame(): sprites added afterwards are never sorted/uploaded and never hidden again
-    drawTimeWarpVignette();
+    if (!netActive()) drawTimeWarpVignette();
     Gfx::g_renderer.endFrame();
 
     // Top Screen Text HUD

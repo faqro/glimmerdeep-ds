@@ -1,0 +1,108 @@
+{
+  "name": "wiistero",
+  "version": "0.27.0a9",
+  "platform_patch": 0,
+  "target": "nds-armv5te",
+  "variant": "",
+  "core_version": "0.27.0a9",
+  "source": {
+    "git": "https://github.com/faqro/wiistero-homebrew",
+    "tag": "local",
+    "commit": "a1053cd02a907fbf54b00a2c2a5fa65b58bea1b3",
+    "module": "platforms/nds"
+  },
+  "archive": {
+    "name": "wiistero-0.27.0a9-nds-armv5te.tar.xz",
+    "sha256": ""
+  },
+  "spi_version": 1,
+  "protocol": "trystero-0.27",
+  "platform": "nds",
+  "profile": "lite",
+  "features": [
+    "nostr",
+    "mqtt",
+    "actions",
+    "request-actions"
+  ],
+  "distribution": "public",
+  "toolchain": {
+    "compiler": "devkitARM gcc 16.1.0"
+  },
+  "dependencies": [],
+  "link": {
+    "include_dirs": [
+      "include"
+    ],
+    "libs": [
+      "lib/libwiistero.a",
+      "lib/libwiistero_nds_posix.a",
+      "lib/libwiistero_nds_compat.a",
+      "lib/libdatachannel-static.a",
+      "lib/libjuice-static.a",
+      "lib/libusrsctp.a",
+      "lib/libmbedtls.a",
+      "lib/libmbedx509.a",
+      "lib/libmbedcrypto.a",
+      "lib/libeverest.a",
+      "lib/libp256m.a"
+    ],
+    "system_libs": [
+      "dswifi9"
+    ],
+    "ld_flags": [
+      "LINKER:--wrap=pthread_create,--wrap=__syscall_cond_wait,--wrap=__syscall_cond_wait_recursive",
+      "LINKER:--wrap=poll,--wrap=read,--wrap=write,--wrap=close,--wrap=fcntl,--wrap=socket,--wrap=bind,--wrap=recvfrom,--wrap=getsockname"
+    ],
+    "defines": [
+      "WIISTERO_PLATFORM_NDS=1",
+      "WIISTERO_DETACH_BY_JOIN=1"
+    ]
+  },
+  "files": {
+    "LICENSE": "sha256:7d080874c66f8de3b064f4017b739edacbcd8b4e5fff628bfe5232ca51a33bb6",
+    "NOTICE.txt": "sha256:b768f3a4286495f7dd39e563c7c83ededb7da820916b9ac46f193a36e210b8dd",
+    "wiistero.mk": "sha256:0e14febc9de40756cb7e6ed222092d8c2551604904fd15abb731a08ab2deafeb",
+    "cmake/wiistero-config-version.cmake": "sha256:799556878f65d40fd5a455148a12a22ec6b1507c0fda7cd9da9630a908164534",
+    "cmake/wiistero-config.cmake": "sha256:f30267e0fb6fce6ef4f436cb3f1795bb4ade69e5963b5a9c4f504cfae7abfb98",
+    "include/wiistero/action.hpp": "sha256:57b4db47869a7535c2823193e9287f501329ed342e9baca061bb0a8d613cb467",
+    "include/wiistero/client.hpp": "sha256:44659b06187c7447bcb136699fd0ee747c844da554e6dd240cf01caf325e068e",
+    "include/wiistero/clock.hpp": "sha256:87ccac3af7878def6c50c5a98500e9e5236e856dd0fa8d168670aae4d53e4fad",
+    "include/wiistero/config.hpp": "sha256:34782f15f3ec4e92e3cf2541e19eb087a3127643fe570cfbbe6e0b135bdd2107",
+    "include/wiistero/entropy.hpp": "sha256:b49a5c6a06cfdc65c1e1a0f4d6b4c97f53c7fb217ec87c90f76d88628d753d92",
+    "include/wiistero/http.hpp": "sha256:e9b7073ce71227d3e02f41b17ddff9b20193c3d66b5dbdfc8a200cab4aaa403b",
+    "include/wiistero/identity.hpp": "sha256:87b86b6f8ba4b6d53138472fa51432c0f47ab9d18e9122235b07326a4a28762a",
+    "include/wiistero/json.hpp": "sha256:a30e7110c8400a0bcf53df050c1b559aec65673fb28300458fc5ef4376c5ec3b",
+    "include/wiistero/log.hpp": "sha256:7f749980ec4c3e185e5f99722191780c30c6f7335da948b9ce75da049966579a",
+    "include/wiistero/room.hpp": "sha256:47e87911cce960fa83acad9d2848bd150fc67231e9c309b93f395bd76cdf66b7",
+    "include/wiistero/types.hpp": "sha256:8123c24d275d94d5c5da370c069fef01ec5e98b39b6ec78fc6a3c35a1f4bbf7c",
+    "include/wiistero/version.hpp": "sha256:4c5d57183543e6b38eca955aa9510a5ad64ee9c540d33fc595f2447e58860125",
+    "include/wiistero/wiistero.hpp": "sha256:c17520f761e9ed2117bf20b75cf661cb7196ea2b4960f7ab499a4fdc491782bd",
+    "include/wiistero/spi/detached_thread.hpp": "sha256:4387089f71f57e8d521820d26fab93074880d6d746f3d36fcdc78bee5f9ac5ec",
+    "include/wiistero/spi/platform.h": "sha256:77ddd5c70b58b43b64219ac76f96183e00212bc11d8927bf40a00a4d2ea88487",
+    "include/wiistero/spi/platform_cxx.hpp": "sha256:505f58dc519cb587b99f6079f1257020adb49a4f383561ef72e804c5a86f2f12",
+    "include/wiistero/transports/custom.hpp": "sha256:e41800d9eaa73de1e0a36496b136c3d0af86640e0ebb4682d5553edc6887bfda",
+    "include/wiistero/transports/firebase.hpp": "sha256:484d204ad787d7e61e942ce781695ec3b6286935cabcdf732865acd479824c96",
+    "include/wiistero/transports/mqtt.hpp": "sha256:0d34b8a51d30a8c3298e0ae0329a323b01eb6a02147c8e6837507c28edefbe4b",
+    "include/wiistero/transports/nostr.hpp": "sha256:bb7919a23af9f1de7f9b30619d594893a476907d0e974f7f686cd000e8f2c6b2",
+    "include/wiistero/transports/supabase.hpp": "sha256:5ef4ab1aa6807d45c55f657fa485ef3cfbf083c48de6b1218bcebbc173506476",
+    "include/wiistero/transports/torrent.hpp": "sha256:91e77b44a16069d4c384b5b92122cf9ebc0b568b0b4316adf8146c4379c53918",
+    "include/wiistero/transports/wsrelay.hpp": "sha256:176a8b707ec1b68e80a66cbf01bc95e3dfdd40be2f09aa9e84ef68ef25561e22",
+    "lib/libdatachannel-static.a": "sha256:e5c65ba2e084c32860ed715beea89ea644761f9f392c3192061d6eb57ab5beb3",
+    "lib/libeverest.a": "sha256:9eeb61f692df94b3ac8e27722ff4a2f67ac6372f075d0c51447f15d9aa6d9f39",
+    "lib/libjuice-static.a": "sha256:41d062230e19fa5f555857dbc4d4f9ac71a8ffc092a40de9308fb4f003536cdd",
+    "lib/libmbedcrypto.a": "sha256:6486029aecc090749f938a7c3e7e73f10805d95fd1ae111355315bc3176abad0",
+    "lib/libmbedtls.a": "sha256:a6d04938bcdd3f1889a64634b48917bcb7e91e711036073669bbcfa54e3bb9d4",
+    "lib/libmbedx509.a": "sha256:d504a0c691114b1497e2b41f7f6d9c92ee1932ade3873685972f6847c5d59c5b",
+    "lib/libp256m.a": "sha256:060b32cd058b1c08576a0f74fb7647a07eb974e1eddb5c31e408a6229079fa5d",
+    "lib/libusrsctp.a": "sha256:4af84580ce2cc7fc3bd7cff51c21161aecb701f36f5361e8d35c9739ced0a255",
+    "lib/libwiistero.a": "sha256:d0e538dd8647fd5a2e0c5e98fa65d95f53fce3a0375fdd624f67d3686ba71e4e",
+    "lib/libwiistero_nds_compat.a": "sha256:25b34d428d50db08108bcb8a183840ced3af4ab68525a2cf40f02d6263ba0612",
+    "lib/libwiistero_nds_posix.a": "sha256:f5725686c0581f840c9bf9ee07e0101facf186a827af4e926eeacc198dd2bc54"
+  },
+  "provenance": {
+    "repo": "faqro/wiistero-homebrew",
+    "workflow": "local",
+    "commit": "a1053cd02a907fbf54b00a2c2a5fa65b58bea1b3"
+  }
+}

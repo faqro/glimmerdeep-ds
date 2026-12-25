@@ -1,0 +1,9 @@
+Wiistero 0.27.0a9 (platform module: nds)
+Trystero wire protocol: 0.27.0
+
+This pack statically links:
+  mbedTLS 3.6.4 (Apache-2.0 OR GPL-2.0-or-later)
+  libdatachannel v0.25.0 (MPL-2.0), with libjuice (MPL-2.0) and usrsctp (BSD-3-Clause)
+  libdatachannel/libjuice may carry patches (cmake/patches/ in the core repository and the platform
+  module's own patch scripts) the patched source is available from the repositories named in
+  wiistero-pack.json (source.git, source.tag).

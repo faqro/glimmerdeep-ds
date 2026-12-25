@@ -9,6 +9,7 @@
 #include "core/input.hpp"
 #include "core/save.hpp"
 #include "core/audio.hpp"
+#include "net/online_gate.hpp"
 #include "gfx/renderer.hpp"
 #include "scenes/scenes.hpp"
 
@@ -89,10 +90,19 @@ int main(int argc, char* argv[]) {
 
     while (1) {
         g_input.update();
-        g_audio.update();
+        if (Net::isOnlineActive()) {
+            Net::updateIfOnline();
+        } else {
+            g_audio.update();
+        }
         g_scenes.update();
 
-        swiWaitForVBlank();
+        if (Net::isOnlineActive()) {
+            // Yield cooperatively so dswifi9/lwIP and Wiistero cothreads run while waiting for VBlank.
+            cothread_yield_irq(IRQ_VBLANK);
+        } else {
+            swiWaitForVBlank();
+        }
         g_scenes.render();
     }
     return 0;

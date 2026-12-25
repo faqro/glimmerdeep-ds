@@ -74,6 +74,10 @@ public:
     void stopBossLaughLoop();
     void stopAllGameplayLoops();
     void applySettings();
+    // Online mode unloads all SFX samples and closes the BGM stream to free main RAM and ARM9/SD CPU for Wiistero.
+    // Returning to singleplayer reloads the sound effects and resumes normal audio behavior.
+    void setOnlineMode(bool on);
+    bool isOnlineMode() const { return onlineMode_; }
     // Troubleshooting text for Settings > AUDIO (NitroFS result, argv[0], maxmod/effect/heap state)
     void setDiagnostics(const char* nitro, const char* argv0);
     const char* diagLine(int i) const { return diag_[i]; }
@@ -83,6 +87,8 @@ private:
     MusicTrack currentTrack_ = MusicTrack::none;
     bool nitroReady_ = false;
     bool streamOpen_ = false;
+    bool onlineMode_ = false;
+    bool sfxLoaded_ = false;
     uint32_t lastSfxFrame_[static_cast<int>(SfxId::COUNT)] = {};
     uint32_t frameCounter_ = 0;
 };

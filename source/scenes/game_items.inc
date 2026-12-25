@@ -132,6 +132,7 @@ static LootSpawn* addLoot(RoomData& r, LootKind kind, int x, int y, const char* 
     l.collected = false;
     l.bonusItemId = nullptr;
     l.uses = (int16_t)uses;
+    netTagLoot(r, slot);
     return &l;
 }
 
@@ -164,6 +165,7 @@ static void spawnCrateLoot(RoomData& r, int cx, int cy) {
 
 static void smashCrateAt(RoomData& r, int idx, int cx, int cy) {
     r.brokenCratesMask |= (1u << idx);
+    netOnCrateBroken(r, cx, cy);
     itemBurst(cx, cy, 0xb08968, 5);
     spawnCrateLoot(r, cx, cy);
 }
@@ -271,6 +273,7 @@ static void pickupFloorItem(LootSpawn& l) {
     g_save.discoverItem(l.itemId);
     SlotAddResult res = addItemToSlots(s_player, it);
     l.collected = true;
+    netOnLootPickup(curRoom(), l);
     sfxPickup();
     char msg[96];
     std::snprintf(msg, sizeof(msg), "Picked up %s", it.name ? it.name : l.itemId);
@@ -283,6 +286,7 @@ static void pickupFloorItem(LootSpawn& l) {
 
 static void openChest(RoomData& r, LootSpawn& l) {
     l.collected = true;
+    netOnLootPickup(r, l);
     sfxUnlock();
     SeededRandom rng = itemSeededRng();
     const char* itemId = l.itemId ? l.itemId : rollRandomItemId(rng, true);

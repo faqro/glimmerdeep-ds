@@ -223,9 +223,13 @@ static void enemyShatterIce(EnemySpawn& e) {
 static void enemyAddLoot(RoomData& r, LootKind kind, int x, int y, const char* itemId, int amount) {
     LootSpawn ls = { kind, (int16_t)x, (int16_t)y, itemId, (int16_t)amount, false };
     for (int i = 0; i < r.lootCount; i++) {
-        if (r.loot[i].collected && r.loot[i].kind != LootKind::chest) { r.loot[i] = ls; return; }
+        if (r.loot[i].collected && r.loot[i].kind != LootKind::chest) { r.loot[i] = ls; netTagLoot(r, i); return; }
     }
-    if (r.lootCount < MAX_ROOM_LOOT) r.loot[r.lootCount++] = ls;
+    if (r.lootCount < MAX_ROOM_LOOT) {
+        int slot = r.lootCount++;
+        r.loot[slot] = ls;
+        netTagLoot(r, slot);
+    }
 }
 
 static const char* enemyRollItem() {
@@ -304,6 +308,7 @@ static void updateBossSupplyDrops(RoomData& r, int dt) {
 static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng, bool melee) {
     if (!e.alive) return;
     if (e.spawnInMs > 0) return;
+    if (netRedirectEnemyDamage(r, e, dmgQ4)) return;
     if (melee) {
         if (e.bubbledMs > 0) enemyPopBubble(e);
         if (e.frozenMs > 0) {
