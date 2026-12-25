@@ -551,7 +551,7 @@ static bool worldInteract() {
         if (worldChamberShrine(r)) { hasShrine = true; sx = 140; sy = worldChamberShrineY(r); }
         if (hasShrine && !r.healingUsed && iDistSq(px - sx, py - sy) < 32 * 32) {
             r.healingUsed = true;
-            int heal = (worldHasStartPlatform(r) || modIs(Data::LevelModifierId::lunar_bloom)) ? 6 : 4;
+            int heal = (worldHasStartPlatform(r) || worldChamberShrine(r) || modIs(Data::LevelModifierId::lunar_bloom)) ? 6 : 4;
             healHp(heal);
             g_audio.playSfx(SfxId::heal);
             worldHealParticles(sx, sy, 0xff5d8f, 10);
@@ -595,11 +595,11 @@ static bool worldInteract() {
             }
             hp.used = true;
             buildRoomTilemap();
-            healHp(4);
+            healHp(5);
             g_audio.playSfx(SfxId::heal);
             worldHealParticles(hx, hy, 0x66ffd9, 10);
             worldHealParticles(hx, hy, 0x94a3b8, 8);
-            worldToast("Pillar restored 2 Hearts!", 8);
+            worldToast("Pillar restored 2.5 Hearts!", 8);
             return true;
         }
     }
@@ -718,7 +718,7 @@ static void worldBuildPrompt(char* out, size_t cap) {
     for (int i = 0; i < r.healingPillarCount; i++) {
         if (!r.healingPillars[i].used &&
             iDistSq(px - (r.healingPillars[i].tx * TILE_SIZE + 16), py - (r.healingPillars[i].ty * TILE_SIZE + 16)) < 32 * 32) {
-            std::snprintf(out, cap, "A: Pillar Blessing (+2 Hearts)");
+            std::snprintf(out, cap, "A: Pillar Blessing (+2.5 Hearts)");
             return;
         }
     }
