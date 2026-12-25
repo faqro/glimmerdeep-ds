@@ -70,7 +70,7 @@ inline constexpr std::array<EnemyDef, 37> ENEMIES = {{
     { "night_weaver", "Night Weaver", 4, 62, 1, EnemyBehavior::ambush, "enemy_night_weaver", false, 1900, 5, 0x7fff, false },
     { "abyss_watcher", "Abyss Watcher", 8, 48, 1, EnemyBehavior::strafe, "enemy_abyss_watcher", false, 1600, 5, 0x7e18, true },
     { "dread_knight", "Dread Knight", 14, 44, 2, EnemyBehavior::charge, "enemy_dread_knight", false, 1950, 7, 0x7fff, false },
-    { "eldritch_spawn", "Chaos Spawn", 4, 70, 1, EnemyBehavior::chase, "enemy_eldritch_spawn", false, 1400, 2, 0x7fff, false },
+    { "eldritch_spawn", "Chaos Spawn", 4, 70, 1, EnemyBehavior::chase, "enemy_eldritch_spawn", false, 1400, 0, 0x7fff, false },
 }};
 
 inline constexpr std::array<BossDef, 7> BOSSES = {{
@@ -96,8 +96,9 @@ inline const BossDef* findBoss(std::string_view id) {
 
 // Enemies that spawn only on floors 6-7 drop hearts more often.
 inline int heartDropPercent(std::string_view id) {
+    if (id == "eldritch_spawn") return 15;
     return (id == "voidling" || id == "shadow_mote" || id == "night_weaver" ||
-            id == "abyss_watcher" || id == "dread_knight" || id == "eldritch_spawn") ? 30 : 18;
+            id == "abyss_watcher" || id == "dread_knight") ? 30 : 18;
 }
 
 } // namespace Data

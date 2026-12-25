@@ -216,7 +216,7 @@ static void worldOnEnterRoom() {
 static void onRoomCleared() {
     RoomData& r = curRoom();
     r.cleared = true;
-    r.doorsLocked = false;
+    r.doorsLocked = (s_floor.levelIndex == 6 && r.type == RoomType::boss);
     buildRoomTilemap();
     g_audio.playSfx(SfxId::unlock);
     if (s_isTutorial && r.tutorialExitDoor) {
@@ -237,8 +237,8 @@ static void solvePuzzle(RoomData& r, const char* message) {
     SeededRandom rng = makeWorldRng();
     if (r.type == RoomType::secret) {
         worldSpawnLoot(LootKind::chest, 88, 88, rollSecretChestItemId(rng), 0);
-        worldSpawnLoot(LootKind::shard, 64, 88, nullptr, 5);
-        worldSpawnLoot(LootKind::shard, 112, 88, nullptr, 5);
+        worldSpawnLoot(LootKind::shard, 64, 88, nullptr, scaleShardAmount(5));
+        worldSpawnLoot(LootKind::shard, 112, 88, nullptr, scaleShardAmount(5));
     } else {
         const char* itemId = (s_isTutorial && r.tutorialStep == 6) ? "star_bomb" : rollRandomItemId(rng, true);
         worldSpawnLoot(LootKind::item, 88, 88, itemId, 0);
@@ -492,7 +492,7 @@ static void triggerEventAltar(RoomData& r) {
         worldToast("Sacrificed 2 HP for an item!", 3);
     } else {
         const auto& biome = Data::BIOMES[std::min(s_floor.levelIndex, (int)Data::BIOMES.size() - 1)];
-        s_player.shards += 4;
+        s_player.shards += (int16_t)scaleShardAmount(4);
         g_audio.playSfx(SfxId::pickup);
         worldToast(biome.loreSnippet, 7);
     }

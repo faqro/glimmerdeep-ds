@@ -262,8 +262,10 @@ static void killEnemy(RoomData& r, EnemySpawn& e) {
         }
     }
 
+    int baseShard = def ? def->shardDrop : 2;
     int bonus = (s_floor.modifier == Data::LevelModifierId::greedy_shadows) ? 1 : 0;
-    enemyAddLoot(r, LootKind::shard, ex, ey, nullptr, (def ? def->shardDrop : 2) + bonus);
+    int shardAmount = (baseShard > 0) ? scaleShardAmount(baseShard + bonus) : 0;
+    if (shardAmount > 0) enemyAddLoot(r, LootKind::shard, ex, ey, nullptr, shardAmount);
     if ((eRand() % 100) < (def ? Data::heartDropPercent(def->id) : 18)) enemyAddLoot(r, LootKind::heart, ex + 8, ey, nullptr, 1);
     if (e.isElite) {
         triggerArtifacts(Data::ArtifactTrigger::elite_kill);

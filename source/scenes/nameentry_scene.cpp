@@ -162,6 +162,10 @@ void moveFocus(int dx, int dy) {
     }
 }
 
+constexpr int NAME_READY_MS = 500;
+int s_nameReadyMs = 0;
+bool s_nameWaitRelease = false;
+
 } // namespace
 
 void nameentrySceneEnter() {
@@ -173,6 +177,8 @@ void nameentrySceneEnter() {
     Gfx::clearText(true);
     Gfx::g_renderer.clearRoomMap();
     s_victory = g_scenes.nameEntryIsVictory();
+    s_nameReadyMs = 0;
+    s_nameWaitRelease = (g_input.held & (KEY_A | KEY_B)) != 0;
     s_len = s_lastLen;
     for (int i = 0; i < NAME_LEN; i++) s_name[i] = s_lastName[i];
     s_focus = s_len > 0 ? FOCUS_OK : 1; // 1 = the "A" key
@@ -180,6 +186,15 @@ void nameentrySceneEnter() {
 }
 
 void nameentrySceneUpdate() {
+    if (s_nameReadyMs < NAME_READY_MS) {
+        s_nameReadyMs += 17;
+        if (g_input.held & (KEY_A | KEY_B)) s_nameWaitRelease = true;
+        return;
+    }
+    if (s_nameWaitRelease) {
+        if ((g_input.held & (KEY_A | KEY_B)) == 0) s_nameWaitRelease = false;
+        return;
+    }
     int dx = 0, dy = 0;
     if (g_input.down & KEY_LEFT) dx = -1;
     else if (g_input.down & KEY_RIGHT) dx = 1;

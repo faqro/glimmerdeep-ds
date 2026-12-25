@@ -71,11 +71,18 @@ inline uint32_t deriveSeed(uint32_t baseSeed, int a, int b = 0) {
     return h ^ (h >> 16);
 }
 
-inline uint32_t getDailySeed(int levelIndex = 0) {
+inline uint32_t getDailyDateNum() {
     std::time_t now = std::time(nullptr);
     std::tm* tm = std::localtime(&now);
-    uint32_t dateNum = tm
+    return tm
         ? (uint32_t)((tm->tm_year + 1900) * 10000 + (tm->tm_mon + 1) * 100 + tm->tm_mday)
         : 20260101u;
+}
+
+inline uint32_t getSeedForDate(uint32_t dateNum, int levelIndex = 0) {
     return deriveSeed(dateNum, levelIndex + 1, (int)0x9e3779b9u);
+}
+
+inline uint32_t getDailySeed(int levelIndex = 0) {
+    return getSeedForDate(getDailyDateNum(), levelIndex);
 }

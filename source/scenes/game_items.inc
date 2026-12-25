@@ -29,6 +29,15 @@ static int itemRand(int n) {
     return (int)((s_itemRng >> 8) % (uint32_t)n);
 }
 
+// Scales an old Crystal Shard amount to 1/3 of its value. The whole part is always given and the
+// remainder becomes a chance for one more shard, so the average equals oldAmount / 3.
+static int scaleShardAmount(int oldAmount) {
+    if (oldAmount <= 0) return 0;
+    int whole = oldAmount / SHARD_YIELD_DIVISOR;
+    int rem = oldAmount % SHARD_YIELD_DIVISOR;
+    return whole + (rem > 0 && itemRand(SHARD_YIELD_DIVISOR) < rem ? 1 : 0);
+}
+
 static SeededRandom itemSeededRng() {
     itemRand(2);
     return SeededRandom(s_itemRng);
@@ -141,12 +150,14 @@ static int collectCrates(RoomData& r, int outIdx[], int outX[], int outY[]) {
     return n;
 }
 
-// GameScene.smashCrate loot rule: Moth Crown => 25% heart, otherwise 40% for 1 shard.
+// GameScene.smashCrate loot rule: Moth Crown => 25% heart, otherwise 40% (1/3 outside tutorial) for 1 shard.
 static void spawnCrateLoot(RoomData& r, int cx, int cy) {
     bool mothCrown = hasArtifact(s_player, "moth_crown") >= 0;
+    // The tutorial teaches crate smashing for shards, so it keeps the old 40% drop chance.
+    bool dropShard = r.isTutorial ? (itemRand(100) < 40) : (itemRand(100 * SHARD_YIELD_DIVISOR) < 40);
     if (mothCrown && itemRand(100) < 25) {
         addLoot(r, LootKind::heart, cx, cy);
-    } else if (itemRand(100) < 40) {
+    } else if (dropShard) {
         addLoot(r, LootKind::shard, cx, cy, nullptr, 1);
     }
 }
@@ -200,7 +211,9 @@ static bool useWanderingEyeWallBreak(int slotIdx) {
     return true;
 }
 
-static void triggerStarBomb(int x, int y) {
+// Shared blast for the Star Bomb and the Decoy Plush. A Decoy Plush blast passes opensSecretWalls = false,
+// so it damages enemies and crates but never opens a cracked secret wall.
+static void triggerStarBomb(int x, int y, bool opensSecretWalls) {
     RoomData& r = curRoom();
     g_audio.playSfx(SfxId::explosion);
     triggerShake(180, 4);
@@ -229,8 +242,8 @@ static void triggerStarBomb(int x, int y) {
     }
     if (nCrates > 0) buildRoomTilemap();
 
-    bool opened = tryOpenAdjacentSecretWall(x, y);
-    if (!opened && r.isTutorial && r.tutorialStep == 7 && !r.secretRevealed) {
+    bool opened = opensSecretWalls ? tryOpenAdjacentSecretWall(x, y) : false;
+    if (opensSecretWalls && !opened && r.isTutorial && r.tutorialStep == 7 && !r.secretRevealed) {
         bool hasBomb = false;
         for (int i = 0; i < MAX_INV_SLOTS; i++) {
             if (!s_player.inventory[i].empty() && std::string_view(s_player.inventory[i].id) == "star_bomb") hasBomb = true;
@@ -277,7 +290,7 @@ static void openChest(RoomData& r, LootSpawn& l) {
     const char* bonus = l.bonusItemId;
     addLoot(r, LootKind::item, cx, cy + 14, itemId, 1, 0);
     if (bonus) addLoot(r, LootKind::item, cx + 14, cy + 10, bonus, 1, 0);
-    int extra = (s_floor.modifier == Data::LevelModifierId::starfall) ? 6 : 3;
+    int extra = scaleShardAmount((s_floor.modifier == Data::LevelModifierId::starfall) ? 6 : 3);
     addLoot(r, LootKind::shard, cx - 14, cy + 8, nullptr, extra);
 }
 
@@ -676,9 +689,12 @@ static void triggerStarseed() {
 static void onRoomClearedArtifacts() {
     int acorn = hasArtifact(s_player, "lucky_acorn");
     if (acorn >= 0) {
-        s_player.shards += 3;
+        int acornShards = scaleShardAmount(3);
+        s_player.shards += (int16_t)acornShards;
         consumeUse(s_player, acorn, 1);
-        showToast("Lucky Acorn: +3 Shards!", Gfx::COL_YELLOW);
+        char msg[48];
+        std::snprintf(msg, sizeof(msg), "Lucky Acorn: +%d Shard%s!", acornShards, acornShards == 1 ? "" : "s");
+        showToast(msg, Gfx::COL_YELLOW);
         redrawSubScreen();
     }
     int crown = hasArtifact(s_player, "moth_crown");

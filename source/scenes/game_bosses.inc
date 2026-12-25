@@ -352,20 +352,41 @@ static bool bossHitNyarArm(RoomData& r, int x, int y, int radius, int dmgQ4) {
     return false;
 }
 
+// Keeps grabbed/thrown players inside the room and outside solid walls and pillars.
+static void bossClampSafePlayerPos(const RoomData& r, int& px, int& py, int fallbackX, int fallbackY) {
+    int rw = r.widthTiles * TILE_SIZE, rh = r.heightTiles * TILE_SIZE;
+    int maxX = std::max(22, rw - 22), maxY = std::max(22, rh - 22);
+    px = clampInt(px, 22, maxX);
+    py = clampInt(py, 22, maxY);
+    if (!playerBodyBlocked(r, toFx(px), toFx(py))) return;
+    int fx = clampInt(fallbackX, 22, maxX), fy = clampInt(fallbackY, 22, maxY);
+    if (!playerBodyBlocked(r, toFx(fx), toFx(fy))) { px = fx; py = fy; return; }
+    static constexpr int DX[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+    static constexpr int DY[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+    for (int rad = 4; rad <= 40; rad += 4) {
+        for (int k = 0; k < 8; k++) {
+            int cx = clampInt(px + DX[k] * rad, 22, maxX);
+            int cy = clampInt(py + DY[k] * rad, 22, maxY);
+            if (!playerBodyBlocked(r, toFx(cx), toFx(cy))) { px = cx; py = cy; return; }
+        }
+    }
+    px = fx; py = fy;
+}
+
 // Player movement override while grabbed / thrown by the Nyarlathotep arm. vx/vy are Q12 px per frame.
 static void bossPlayerMotion(int32_t& vx, int32_t& vy, int dt) {
+    RoomData& r = curRoom();
     if (s_bs.nyarGrabbedMs > 0) {
         s_bs.nyarGrabbedMs -= dt;
         if (s_bs.nyarGrabbedMs < 0) s_bs.nyarGrabbedMs = 0;
-        RoomData& r = curRoom();
         EnemySpawn* b = bossFind(r, "nyarlathotep");
         if (b) {
             int len = s_bs.armLenQ8 >> 8;
             int tipX = b->x + toInt(fxCos(s_bs.armAng) * len);
             int tipY = b->y + toInt(fxSin(s_bs.armAng) * len);
-            int rw = r.widthTiles * TILE_SIZE, rh = r.heightTiles * TILE_SIZE;
-            s_player.xFx = toFx(clampInt(tipX, 22, rw - 22));
-            s_player.yFx = toFx(clampInt(tipY, 22, rh - 22));
+            bossClampSafePlayerPos(r, tipX, tipY, toInt(s_player.xFx), toInt(s_player.yFx));
+            s_player.xFx = toFx(tipX);
+            s_player.yFx = toFx(tipY);
         }
         vx = 0;
         vy = 0;
@@ -374,6 +395,17 @@ static void bossPlayerMotion(int32_t& vx, int32_t& vy, int dt) {
     if (s_bs.nyarThrowMs > 0) {
         s_bs.nyarThrowMs -= dt;
         if (s_bs.nyarThrowMs < 0) s_bs.nyarThrowMs = 0;
+        int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
+        int sx = px, sy = py;
+        bossClampSafePlayerPos(r, sx, sy, px, py);
+        if (sx != px || sy != py) {
+            s_player.xFx = toFx(sx);
+            s_player.yFx = toFx(sy);
+            s_bs.nyarThrowMs = 0;
+            vx = 0;
+            vy = 0;
+            return;
+        }
         vx = s_bs.nyarThrowVxQ / 60;
         vy = s_bs.nyarThrowVyQ / 60;
     }
@@ -436,7 +468,7 @@ static void bossBeamHitPlayer(BCtx& c, int dmg, int& cdMs, int& endX, int& endY,
                     g_audio.playSfx(SfxId::swing);
                     spawnBurst(c.plx, c.ply, 0x6ef3ff, 8);
                 } else {
-                    damagePlayer(dmg);
+                    damagePlayer(dmg, false, false, true);
                 }
             } else {
                 damagePlayer(dmg);
@@ -711,7 +743,7 @@ static void bossSpawnNyarSpawns(BCtx& c) {
     BossRt& s = s_bs;
     int rw = c.r->widthTiles * TILE_SIZE, rh = c.r->heightTiles * TILE_SIZE;
     triggerShake(120, 2);
-    int count = 2;
+    int count = s.phase == 2 ? 3 : 2;
     for (int i = 0; i < count; i++) {
         int16_t sa = (int16_t)(c.ang + RB((i - 0.5) * 1.1));
         int sx = clampInt(e.x + toInt(fxCos(sa) * 34), 28, rw - 28);
@@ -754,12 +786,20 @@ static void bossNyarRain(BCtx& c) {
     }
     if (floorItems >= 10) return;
     int rw = r.widthTiles * TILE_SIZE, rh = r.heightTiles * TILE_SIZE;
-    int tx = eRandRange(36, std::max(40, rw - 36));
-    int ty = eRandRange(36, std::max(40, rh - 36));
-    for (int tries = 0; tries < 8; tries++) {
-        int cx = eRandRange(36, std::max(40, rw - 36));
-        int cy = eRandRange(36, std::max(40, rh - 36));
-        if (!isTileSolid(r, cx / TILE_SIZE, cy / TILE_SIZE)) { tx = cx; ty = cy; break; }
+    int maxX = std::max(40, rw - 36), maxY = std::max(40, rh - 36);
+    int midX = rw / 2, midY = rh / 2;
+    constexpr int minCenterDist = 64;
+    int tx = eRandRange(36, maxX);
+    int ty = eRandRange(36, maxY);
+    for (int tries = 0; tries < 24; tries++) {
+        int cx = eRandRange(36, maxX);
+        int cy = eRandRange(36, maxY);
+        if (iDistSq(cx - midX, cy - midY) >= minCenterDist * minCenterDist && !isTileSolid(r, cx / TILE_SIZE, cy / TILE_SIZE)) {
+            tx = cx; ty = cy; break;
+        }
+    }
+    if (iDistSq(tx - midX, ty - midY) < minCenterDist * minCenterDist) {
+        tx = (tx < midX) ? std::max(36, midX - minCenterDist) : std::min(maxX, midX + minCenterDist);
     }
     SeededRandom rng(eRand() ^ (uint32_t)(s_eTimeMs * 2654435761u));
     const char* itemId = forceHeartdew ? "heartdew_potion" : Game::rollBossCombatItemId(rng);
@@ -776,8 +816,10 @@ static void bossAiNyar(BCtx& c) {
     int dt = c.dt;
     int bx = e.x, by = e.y;
 
+    const bool p2 = s.phase == 2;
+
     // Drift menacingly toward the player while neither the beam nor the arm is active
-    if (s.beamState == BBeam::idle && s.armState == BArm::idle) bossChase(c, c.ang, bossSpdQ(c, 1000), B_NYAR_HALF);
+    if (s.beamState == BBeam::idle && s.armState == BArm::idle) bossChase(c, c.ang, bossSpdQ(c, p2 ? 1250 : 1000), B_NYAR_HALF);
     else bossStandStill(c, B_NYAR_HALF);
 
     // Giant players can't be pinned, grabbed or thrown (a grab/pin already in effect is released)
@@ -796,15 +838,23 @@ static void bossAiNyar(BCtx& c) {
         s.armLenQ8 = 24 * 256;
     } else if (s.armState == BArm::extending) {
         s.armAng = bossRotateTo(s.armAng, c.ang, (int)((0.9 * B_BRAD_PER_RAD * dt) / 1000));
-        s.armLenQ8 += 150 * 256 * dt / 1000;
+        s.armLenQ8 += (p2 ? 185 : 150) * 256 * dt / 1000;
         int len = s.armLenQ8 >> 8;
         int tipX = bx + toInt(fxCos(s.armAng) * len), tipY = by + toInt(fxSin(s.armAng) * len);
-        if (!giant && iDistSq(tipX - c.plx, tipY - c.ply) < 15 * 15) {
-            s.armState = BArm::holding;
-            s.nyarGrabbedMs = 1500;
-            damagePlayer(1);
-        } else if (len >= 126) {
-            s.armState = BArm::recoiling;
+        if (iDistSq(tipX - c.plx, tipY - c.ply) < 15 * 15) {
+            if (giant) {
+                s.armState = BArm::recoiling;
+            } else {
+                s.armState = BArm::holding;
+                s.nyarGrabbedMs = 1500;
+            }
+            damagePlayer(1, false, false, true);
+        } else {
+            int rw = c.r->widthTiles * TILE_SIZE, rh = c.r->heightTiles * TILE_SIZE;
+            if (tipX <= 22 || tipX >= rw - 22 || tipY <= 22 || tipY >= rh - 22 ||
+                isTileSolid(*c.r, tipX / TILE_SIZE, tipY / TILE_SIZE)) {
+                s.armState = BArm::recoiling;
+            }
         }
     } else if (s.armState == BArm::holding) {
         if (s.nyarGrabbedMs <= 0) {
@@ -812,7 +862,7 @@ static void bossAiNyar(BCtx& c) {
             s.nyarThrowVxQ = cs * 230;
             s.nyarThrowVyQ = sn * 230;
             s.nyarThrowMs = 360;
-            damagePlayer(2);
+            damagePlayer(2, false, false, true);
             triggerShake(180, 3);
             s.armState = BArm::recoiling;
         }
@@ -821,7 +871,7 @@ static void bossAiNyar(BCtx& c) {
         if ((s.armLenQ8 >> 8) <= 20) {
             s.armLenQ8 = 0;
             s.armState = BArm::idle;
-            s.armCdMs = 2400;
+            s.armCdMs = p2 ? 1750 : 2400;
         }
     }
 
@@ -841,18 +891,18 @@ static void bossAiNyar(BCtx& c) {
         }
     } else if (s.beamState == BBeam::sweeping) {
         s.beamTimerMs -= dt;
-        s.beamAngQ8 += s.beamDir * ((BQ8(0.95) * dt) / 1000);
+        s.beamAngQ8 += s.beamDir * ((BQ8(p2 ? 1.15 : 0.95) * dt) / 1000);
         bossBeamHitPlayer(c, 2, s.beamHitCdMs, s.beamEndX, s.beamEndY, s.beamAngQ8, 320, 16, 4, true);
         if (s.beamTimerMs <= 0) {
             s.beamState = BBeam::idle;
-            s.beamCdMs = 3900;
+            s.beamCdMs = p2 ? 2900 : 3900;
         }
     }
 
     // Tear off dark chunks to create chaos spawns
     s.spawnTimerMs -= dt;
     if (s.spawnTimerMs <= 0) {
-        s.spawnTimerMs = 9600;
+        s.spawnTimerMs = p2 ? 7200 : 9600;
         if (bossCountMinions(*c.r) < 6) bossSpawnNyarSpawns(c);
     }
 
@@ -899,22 +949,22 @@ static bool bossUpdate(RoomData& r, EnemySpawn& e, int idx, int dt, int plx, int
     }
 
     // Contact damage (boss reach 20) against the player and summoned skeletons
-    if (s_player.statuses[(int)Data::StatusEffectId::giant].remainingMs <= 0 && iDistSq(e.x - plx, e.y - ply) < 20 * 20) {
-        damagePlayer(c.dmg);
+    if ((c.bi == 6 || s_player.statuses[(int)Data::StatusEffectId::giant].remainingMs <= 0) && iDistSq(e.x - plx, e.y - ply) < 20 * 20) {
+        damagePlayer(c.dmg, false, false, c.bi == 6);
     }
     for (auto& sk : s_skeletons) {
         if (!sk.active || sk.hitFlashMs > 0) continue;
         if (iDistSq(e.x - toInt(sk.xFx), e.y - toInt(sk.yFx)) < 18 * 18) damageSkeleton(sk, c.dmg);
     }
 
-    if (c.bi == 6) {
-        bossAiNyar(c);
-        return true;
-    }
-
     if (e.hp * 2 < e.maxHp && s.phase == 1) {
         s.phase = 2;
         spawnBurst(e.x, e.y, bossAccentRgb(c.bi), 14);
+    }
+
+    if (c.bi == 6) {
+        bossAiNyar(c);
+        return true;
     }
 
     // Windup / dash (shared by the Hollow Stag charge and the Sludge Empress lunge)
@@ -971,6 +1021,10 @@ static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
     s_bs = BossRt{};
     s_eRng ^= (uint32_t)(s_frame * 2654435761u) | 1u;
     if (r.type != RoomType::boss) return;
+    if (s_floor.levelIndex == 6) {
+        // The final boss room seals permanently on entry, even after defeating the boss.
+        r.doorsLocked = true;
+    }
     if (r.bossDefeated) {
         bossLaughStop();
         g_audio.setMusicTrack(bossNormalTrack());
@@ -979,7 +1033,6 @@ static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
     if (s_floor.levelIndex == 6) {
         // Level 7 boss room starts eerily empty until the player steps inward
         r.nyarSummonPending = true;
-        r.doorsLocked = false;
         for (int i = 0; i < r.enemyCount; i++) if (r.enemies[i].isBoss) r.enemies[i].alive = false;
         bossLaughStop();
         g_audio.setMusicTrack(bossNormalTrack());
@@ -1146,13 +1199,13 @@ static void bossOnDeath(RoomData& r, EnemySpawn& e) {
     s_bs = BossRt{};
     r.bossDefeated = true;
     r.cleared = true;
-    r.doorsLocked = false;
+    r.doorsLocked = (s_floor.levelIndex == 6);
     if (syncAnvilDoors()) showToast("Stone grinds somewhere on the floor...", Gfx::COL_GRAY);
     buildRoomTilemap();
     g_audio.playSfx(SfxId::boss_dead);
     bossLaughStop();
     g_audio.setMusicTrack(bossNormalTrack());
-    bossAddLoot(r, LootKind::shard, ex - 16, ey, nullptr, 12);
+    bossAddLoot(r, LootKind::shard, ex - 16, ey, nullptr, scaleShardAmount(12));
     bossAddLoot(r, LootKind::item, ex + 16, ey, enemyRollItem(), 1);
     triggerArtifacts(Data::ArtifactTrigger::elite_kill);
 }

@@ -48,6 +48,9 @@ bool hasSuperRareMerchantItems();
 // DungeonGenerator.generateMerchantStock (RNG call order preserved).
 void generateMerchantStock(int levelIndex, SeededRandom& rng, ShopStockItem out[3]);
 
+// Crystal Shard income is tuned to 1/3 of its original value.
+constexpr int SHARD_YIELD_DIVISOR = 3;
+
 constexpr uint8_t rarityBit(Data::Rarity r) { return (uint8_t)(1u << static_cast<uint8_t>(r)); }
 
 } // namespace Game
