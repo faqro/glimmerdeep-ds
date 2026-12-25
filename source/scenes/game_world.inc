@@ -953,7 +953,7 @@ static bool worldUpdateWeather(int dt) {
         s_acidRainDmgTimerMs -= dt;
         if (s_acidRainDmgTimerMs <= 0) {
             s_acidRainDmgTimerMs = 7000;
-            if (!hasStatus(s_player, StatusId::fireproof)) damagePlayer(1);
+            if (s_player.hp > 2 && !hasStatus(s_player, StatusId::fireproof)) damagePlayer(1);
         }
     } else {
         s_acidRainDmgTimerMs = 7000;

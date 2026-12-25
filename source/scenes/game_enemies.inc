@@ -443,7 +443,6 @@ static void enemyProjContact(Projectile& pr, RoomData& r, int px, int py) {
     }
     if (distSq < 10 * 10) {
         if (pr.shooterIdx >= 0 && pr.shooterIdx < r.enemyCount) r.enemies[pr.shooterIdx].blockedShots = 0;
-        if (pr.burns) enemyAddPlayerStatus(Data::StatusEffectId::burning, 3000);
         if (pr.inflictFx) enemyAddPlayerStatus((Data::StatusEffectId)(pr.inflictFx - 1), pr.inflictMs > 0 ? pr.inflictMs : 2500);
         if (pr.slimeSplatter) spawnSlimeSplatter(px, py, true);
         if (pr.sporeBurst) spawnEnemySporeBurst(px, py, pr.damage, pr.tint24);
@@ -800,10 +799,12 @@ static void enemyStep(RoomData& r, int idx, int dt) {
             enemySetVel(e, strafeA, spd);
             if (e.aiCdMs <= 0) {
                 e.aiCdMs = (int16_t)def->attackCooldownMs;
-                for (double off : { -0.26, 0.0, 0.26 }) {
+                e.attackPhase = (uint8_t)(eRand() % 2);
+                e.burstLeft = 2; e.burstTimerMs = 110;
+                {
                     EProj o; o.tex = "proj_needle"; o.rot = true; o.life = 1700;
                     o.fx = (int)Data::StatusEffectId::sluggish; o.fxMs = 2500;
-                    spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + RB(off)), 90, 1, 0xc084fc, false, o);
+                    spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + RB(e.attackPhase ? 0.26 : -0.26)), 90, 1, 0xc084fc, false, o);
                 }
             }
         }
@@ -839,11 +840,21 @@ static void enemyStep(RoomData& r, int idx, int dt) {
         e.burstTimerMs -= dt;
         if (e.burstTimerMs <= 0) {
             e.burstLeft--;
-            bool velvet = (di == EI("velvet_moth"));
-            e.burstTimerMs = velvet ? 130 : 160;
-            int16_t spread = velvet ? (int16_t)(((e.burstLeft * 2 - 1) * RB(0.14)) / 2) : 0;
-            EProj o; o.tex = "proj_needle"; o.rot = true; o.life = 1800;
-            spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + spread), velvet ? 135 : 145, dmg, velvet ? 0xf49ac1 : 0x6ef3ff, false, o);
+            if (di == EI("night_weaver")) {
+                e.burstTimerMs = 110;
+                static const double offs[3] = { -0.26, 0.0, 0.26 };
+                int k = 2 - e.burstLeft;
+                double off = e.attackPhase ? offs[2 - k] : offs[k];
+                EProj o; o.tex = "proj_needle"; o.rot = true; o.life = 1700;
+                o.fx = (int)Data::StatusEffectId::sluggish; o.fxMs = 2500;
+                spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + RB(off)), 90, 1, 0xc084fc, false, o);
+            } else {
+                bool velvet = (di == EI("velvet_moth"));
+                e.burstTimerMs = velvet ? 130 : 160;
+                int16_t spread = velvet ? (int16_t)(((e.burstLeft * 2 - 1) * RB(0.14)) / 2) : 0;
+                EProj o; o.tex = "proj_needle"; o.rot = true; o.life = 1800;
+                spawnEnemyProj(idx, e.x, e.y, (int16_t)(angle + spread), velvet ? 135 : 145, dmg, velvet ? 0xf49ac1 : 0x6ef3ff, false, o);
+            }
         }
     }
 
