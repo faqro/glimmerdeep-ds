@@ -43,7 +43,7 @@ const char* const DEFAULT_NOSTR[] = {
 };
 const char* const DEFAULT_MQTT[] = {
     "wss://broker.emqx.io:8084/mqtt",
-    "wss://test.mosquitto.org:8081/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt",
 };
 
 const char* const PALETTES[] = { "lavender", "cyan", "rose", "mint", "amber", "indigo", "coral", "ghost" };
@@ -288,6 +288,7 @@ void Session::teardownRoom() {
     relaysUp_ = 0;
     lite_.clear();
     pstateTakenAt_.clear();
+    minLag_.clear();
     viewGx_ = viewGy_ = viewLevel_ = -1;
     wsyncTakenAt_ = rsyncTakenAt_ = 0;
 }
@@ -443,9 +444,12 @@ void Session::setupRoom() {
         if (ch == CH_PEER_LEFT) continue;
         act_[ch] = room_->makeAction(channelName(ch));
         act_[ch].onMessage([this, ch](const wiistero::Payload& p, const wiistero::PeerContext& ctx) {
+            if (p.isJson()) { // no copy: a room's state is a large tree
+                dispatch(ch, p.json, ctx.peerId);
+                return;
+            }
             Json j;
-            if (p.isJson()) j = p.json;
-            else if (p.isText()) wiistero::Json::parse(p.text, j);
+            if (p.isText()) wiistero::Json::parse(p.text, j);
             dispatch(ch, j, ctx.peerId);
         });
     }
@@ -487,26 +491,40 @@ void Session::update() {
 // ---------------------------------------------------------------- low-bandwidth mode
 
 // Reads the integer after `key` in the first bytes of a JSON message without parsing it
-static int peekInt(std::string_view head, const char* key, int fallback) {
+static int64_t peekInt(std::string_view head, const char* key, int64_t fallback) {
     const size_t at = head.find(key);
     if (at == std::string_view::npos) return fallback;
     size_t i = at + std::strlen(key);
     const bool negative = i < head.size() && head[i] == '-';
     if (negative) i++;
     if (i >= head.size() || head[i] < '0' || head[i] > '9') return fallback;
-    int v = 0;
+    int64_t v = 0;
     while (i < head.size() && head[i] >= '0' && head[i] <= '9') v = v * 10 + (head[i++] - '0');
     return negative ? -v : v;
+}
+
+// Lite pstates and rsyncs carry the sender's clock. Ones more than 5 s older than the freshest (queued behind a stall
+// or a Wi-Fi drop) are discarded unparsed.
+bool Session::stale(const std::string& peer, std::string_view head) {
+    const int64_t sentAt = peekInt(head, "\"t\":", -1);
+    if (sentAt < 0) return false;
+    const int64_t lag = nowMs() - sentAt; // includes the unknown offset between the two clocks
+    auto it = minLag_.find(peer);
+    if (it == minLag_.end() || lag < it->second) {
+        minLag_[peer] = lag;
+        return false;
+    }
+    return lag - it->second > 5000;
 }
 
 // Runs before a message is parsed. Lite messages are already trimmed and paced by their sender; from older peers, keep
 // about 8 pstates a second per peer, 7 rsyncs a second for the room on screen and 1 wsync a second.
 bool Session::wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len) {
     const std::string_view head((const char*)data, std::min<size_t>(len, 96));
-    if (head.rfind("{\"lite\":", 0) == 0) return true;
+    if (head.rfind("{\"lite\":", 0) == 0) return ch == CH_WSYNC || !stale(peer, head); // a floor sync may be the only one
     const int64_t now = nowMs();
     if (ch == CH_WSYNC) {
-        const int level = peekInt(head, "\"levelIndex\":", -1);
+        const int level = (int)peekInt(head, "\"levelIndex\":", -1);
         if (level == viewLevel_ && now - wsyncTakenAt_ < 1000) return false;
         viewLevel_ = level;
         wsyncTakenAt_ = now;
@@ -530,8 +548,8 @@ Lite::Caps Session::localCaps() const {
     c.hasLinks = true;
     c.links.assign(directPeers_.begin(), directPeers_.end());
     c.profile.lite = true;
-    c.profile.pstateMs = 150;
-    c.profile.rsyncMs = 150;
+    c.profile.pstateMs = 100;
+    c.profile.rsyncMs = 100;
     c.profile.wsyncMs = 1000;
     c.profile.sync = syncEpoch_;
     return c;
@@ -658,7 +676,7 @@ void Session::dispatch(int ch, const Json& data, const std::string& from) {
             }
             break;
         case CH_PSTATE:
-            lite_.seePlayerState(from, data);
+            lite_.seePlayerState(from, data, nowMs());
             if (onRemotePlayerState) onRemotePlayerState(data, from);
             break;
         case CH_WSYNC:
@@ -808,6 +826,7 @@ void Session::handlePeerLeave(const std::string& peerId) {
     directPeers_.erase(peerId);
     lite_.forget(peerId);
     pstateTakenAt_.erase(peerId);
+    minLag_.erase(peerId);
     if (onPeerLeft) onPeerLeft(peerId, had ? &leavingCopy : nullptr);
 
     if (had && leavingCopy.isHost) {

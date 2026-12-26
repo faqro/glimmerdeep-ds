@@ -79,6 +79,7 @@ private:
     bool lastRunEntered_ = false;
     int lastRunRank_ = -1;
     int recordAllRuns(uint16_t name);
+    void showScene(); // draws the freshly entered scene and presents it
     void advanceRecording();
     PickTarget pickTarget_ = PickTarget::none;
     uint16_t recName_ = 0;

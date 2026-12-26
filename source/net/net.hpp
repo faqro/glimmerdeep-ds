@@ -18,6 +18,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "online_gate.hpp"
 #include "lite_feed.hpp"
@@ -162,6 +163,8 @@ private:
     int viewGx_ = -1, viewGy_ = -1, viewLevel_ = -1;
     int64_t wsyncTakenAt_ = 0, rsyncTakenAt_ = 0;
     std::map<std::string, int64_t> pstateTakenAt_;
+    std::map<std::string, int64_t> minLag_; // per peer: our clock minus theirs, for the freshest message so far
+    bool stale(const std::string& peer, std::string_view head);
     bool wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len);
     Lite::Caps localCaps() const;
     std::map<std::string, Lite::Caps> peerCaps() const;

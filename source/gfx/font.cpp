@@ -4,8 +4,13 @@
 
 namespace Gfx {
 
-static uint16_t* s_mainMap = nullptr;
-static uint16_t* s_subMap = nullptr;
+// Text is composed in RAM and copied to VRAM during VBlank (commitText), so a half-redrawn screen is never shown
+static uint16_t s_mainShadow[32 * 24] __attribute__((aligned(4)));
+static uint16_t s_subShadow[32 * 24] __attribute__((aligned(4)));
+static uint16_t* s_mainMap = s_mainShadow;
+static uint16_t* s_subMap = s_subShadow;
+static uint16_t* s_mainVram = nullptr;
+static uint16_t* s_subVram = nullptr;
 
 static void setupTextPalettes(uint16_t* pal) {
     // Palette 0..14: index 1 = text color; indices 2..15 = shared UI colors (bars, map cells, badges)
@@ -178,8 +183,8 @@ static void buildExtraTiles(uint16_t* gfx) {
 }
 
 void initFont(int mainBgId, int subBgId) {
-    s_mainMap = bgGetMapPtr(mainBgId);
-    s_subMap = bgGetMapPtr(subBgId);
+    s_mainVram = bgGetMapPtr(mainBgId);
+    s_subVram = bgGetMapPtr(subBgId);
     s_mainGfx = (uint16_t*)bgGetGfxPtr(mainBgId);
     s_subGfx = (uint16_t*)bgGetGfxPtr(subBgId);
 
@@ -193,6 +198,19 @@ void initFont(int mainBgId, int subBgId) {
 
     clearText(false);
     clearText(true);
+}
+
+void commitText() {
+    if (!s_mainVram) return;
+    DC_FlushRange(s_mainShadow, sizeof(s_mainShadow));
+    DC_FlushRange(s_subShadow, sizeof(s_subShadow));
+    dmaCopyHalfWords(3, s_mainShadow, s_mainVram, sizeof(s_mainShadow));
+    dmaCopyHalfWords(3, s_subShadow, s_subVram, sizeof(s_subShadow));
+}
+
+void restoreTextPalettes() {
+    setupTextPalettes(BG_PALETTE);
+    setupTextPalettes(BG_PALETTE_SUB);
 }
 
 void setTextTile(bool sub, int tx, int ty, uint16_t tile, uint8_t pal) {

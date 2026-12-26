@@ -1,4 +1,5 @@
 #include "text_input.hpp"
+#include "../core/audio.hpp"
 #include "../core/input.hpp"
 #include "../gfx/font.hpp"
 #include "../gfx/renderer.hpp"
@@ -13,6 +14,8 @@ namespace NetUi {
 
 void yieldVBlank() {
     cothread_yield_irq(IRQ_VBLANK);
+    Gfx::commitFrame();
+    g_audio.update(); // screens with their own frame loop (keyboard, Wi-Fi setup) must keep the music stream fed
 }
 
 namespace {

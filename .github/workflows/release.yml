@@ -81,6 +81,7 @@ jobs:
           path: |
             glimmerdeep.nds
             glimmerdeep-emu.nds
+            build/glimmerdeep.elf # to resolve the addresses on a "Data abort" screen
 
       - name: Attach ROMs to GitHub Release
         if: github.event_name == 'release'

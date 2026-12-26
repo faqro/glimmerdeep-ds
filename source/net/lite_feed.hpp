@@ -190,13 +190,17 @@ inline void keepTrue(const Json& src, Json& dst, const char* key) {
     if (src.get(key).asBool(false)) dst.set(key, true);
 }
 
-// Inventory and own shots are left out: a lite peer draws neither.
-inline Json trimPlayerState(const Json& s) {
+// Inventory and own shots are left out: a lite peer draws neither. Fields at the receiver's defaults are left out too.
+// `t` (the sender's clock, ms) lets the receiver drop states that are seconds old.
+inline Json trimPlayerState(const Json& s, int64_t sentAt) {
     Json o = Json::object();
     o.set("lite", 1);
-    keep(s, o, "id");
-    for (const char* k : { "gx", "gy", "x", "y", "vx", "vy" }) keepInt(s, o, k);
-    for (const char* k : { "hp", "maxHp", "downed", "downedTimerMs", "dodging", "flipX", "animState" }) keep(s, o, k);
+    o.set("t", sentAt);
+    for (const char* k : { "gx", "gy", "x", "y" }) keepInt(s, o, k);
+    for (const char* k : { "vx", "vy", "downedTimerMs" }) keepInt(s, o, k, true);
+    for (const char* k : { "hp", "maxHp" }) keep(s, o, k);
+    for (const char* k : { "downed", "dodging", "flipX" }) keepTrue(s, o, k);
+    if (s.get("animState").asString("idle") != "idle") keep(s, o, "animState");
     Json st = Json::array();
     for (const Json& e : s.get("statusEffects").items()) {
         Json t = Json::object();
@@ -205,7 +209,7 @@ inline Json trimPlayerState(const Json& s) {
         keep(e, t, "isPositive");
         st.push(t);
     }
-    o.set("statusEffects", st);
+    if (st.size()) o.set("statusEffects", st);
     return o;
 }
 
@@ -214,17 +218,22 @@ inline Json trimShots(const Json& list) {
     for (const Json& p : list.items()) {
         Json o = Json::object();
         keep(p, o, "uid");
-        for (const char* k : { "x", "y", "vx", "vy" }) keepInt(p, o, k);
-        for (const char* k : { "color", "damage", "textureKey", "scale" }) keep(p, o, k);
+        for (const char* k : { "x", "y" }) keepInt(p, o, k);
+        for (const char* k : { "vx", "vy" }) keepInt(p, o, k, true);
+        if (p.get("color").asInt(0xffffff) != 0xffffff) keep(p, o, "color");
+        if (p.get("damage").asNumber(1) != 1) keep(p, o, "damage");
+        if (p.get("textureKey").asString("proj_orb") != "proj_orb") keep(p, o, "textureKey");
+        if (p.get("scale").asNumber(1) != 1) keep(p, o, "scale");
         for (const char* k : { "burns", "rotateToVelocity", "fromPlayer", "starBomb" }) keepTrue(p, o, k);
         out.push(o);
     }
     return out;
 }
 
-inline Json trimRoomSync(const Json& s) {
+inline Json trimRoomSync(const Json& s, int64_t sentAt) {
     Json o = Json::object();
     o.set("lite", 1);
+    o.set("t", sentAt);
     for (const char* k : { "gx", "gy", "cleared", "doorsLocked", "bossDefeated" }) keep(s, o, k);
     Json enemies = Json::array();
     for (const Json& e : s.get("enemies").items()) {
@@ -235,7 +244,7 @@ inline Json trimRoomSync(const Json& s) {
         keepInt(e, t, "vx", true);
         keepInt(e, t, "vy", true);
         keep(e, t, "hp");
-        keep(e, t, "alive");
+        if (!e.get("alive").asBool(true)) t.set("alive", false);
         for (const char* k : { "slowedMs", "burningMs", "frostSlowMs", "windSlowMs", "frozenMs", "bubbledMs", "timeFrozenMs" }) {
             keepInt(e, t, k, true);
         }
@@ -261,7 +270,6 @@ inline Json trimRoomState(const Json& rs) {
                 keepInt(e, t, "x");
                 keepInt(e, t, "y");
                 keep(e, t, "hp");
-                t.set("alive", true);
                 list.push(t);
             }
             o.set(m.first, list);
@@ -297,8 +305,9 @@ public:
     void clear() { peers_.clear(); }
     void forget(const std::string& peer) { peers_.erase(peer); }
 
-    void seePlayerState(const std::string& peer, const Json& state) {
+    void seePlayerState(const std::string& peer, const Json& state, int64_t now) {
         Peer& p = peers_[peer];
+        p.heardAt = now;
         const int gx = (int)state.get("gx").asInt(-1), gy = (int)state.get("gy").asInt(-1);
         if (gx != p.gx || gy != p.gy) {
             p.gx = gx;
@@ -310,6 +319,7 @@ public:
     // Room, HP and downed changes go out at once; otherwise pstateMs in the peer's room, at most 1/s elsewhere.
     bool playerState(const std::string& peer, const Profile& prof, const Json& state, int64_t now, Json& out) {
         Peer& p = peers_[peer];
+        if (quiet(p, now)) return false;
         std::string key;
         for (const char* k : { "gx", "gy", "downed", "hp" }) state.get(k).dump(key);
         const bool same = p.gx < 0 || (state.get("gx").asInt(-1) == p.gx && state.get("gy").asInt(-1) == p.gy);
@@ -317,14 +327,14 @@ public:
         if (key == p.pstateKey && now - p.pstateAt < interval - kSlackMs) return false;
         p.pstateKey = key;
         p.pstateAt = now;
-        out = trimPlayerState(state);
+        out = trimPlayerState(state, now);
         return true;
     }
 
     // Only the room the peer is in; door / clear / enemy count changes and room entry go out at once.
     bool roomSync(const std::string& peer, const Profile& prof, const Json& sync, int64_t now, Json& out) {
         Peer& p = peers_[peer];
-        if (sync.get("gx").asInt(-1) != p.gx || sync.get("gy").asInt(-1) != p.gy) return false;
+        if (quiet(p, now) || sync.get("gx").asInt(-1) != p.gx || sync.get("gy").asInt(-1) != p.gy) return false;
         std::string key;
         for (const char* k : { "gx", "gy", "cleared", "doorsLocked", "bossDefeated" }) sync.get(k).dump(key);
         key += std::to_string(sync.get("enemies").size());
@@ -332,7 +342,7 @@ public:
         p.roomNow = false;
         p.rsyncKey = key;
         p.rsyncAt = now;
-        out = trimRoomSync(sync);
+        out = trimRoomSync(sync, now);
         return true;
     }
 
@@ -379,14 +389,19 @@ public:
 
 private:
     static constexpr int kSlackMs = 10; // senders tick every 16-50 ms; don't slip a whole tick past the interval
+    static constexpr int kQuietMs = 1500; // lite peers send their pstate about 10 times a second
     struct Peer {
         int gx = -1, gy = -1;
+        int64_t heardAt = -1; // last pstate from this peer
         bool roomNow = false, floorNow = false;
         int64_t pstateAt = -100000, rsyncAt = -100000, wsyncAt = -100000, rosterAt = -100000;
         std::string pstateKey, rsyncKey, floor, roster;
         int64_t sync = -1;
         std::map<int, std::string> rooms;
     };
+    // A lite peer that has gone quiet (stalled on a load, or on a bad connection) gets no periodic states until it is
+    // heard from again, so they don't queue up and arrive seconds late.
+    static bool quiet(const Peer& p, int64_t now) { return p.heardAt >= 0 && now - p.heardAt > kQuietMs; }
     std::map<std::string, Peer> peers_;
 };
 

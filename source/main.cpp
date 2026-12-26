@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
+#include <exception>
+#include <malloc.h>
 #include "core/input.hpp"
 #include "core/save.hpp"
 #include "core/audio.hpp"
@@ -80,10 +82,31 @@ void fatalNoNitro(const char* how) {
     while (1) swiWaitForVBlank();
 }
 
+// Without this an uncaught exception (running out of memory, mostly) ends in abort(), which just powers the DS off
+[[noreturn]] void onTerminate() {
+    const char* what = "unknown error";
+    static char msg[64];
+    if (auto e = std::current_exception()) {
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& ex) {
+            std::snprintf(msg, sizeof(msg), "%s", ex.what());
+            what = msg;
+        } catch (...) {
+        }
+    }
+    setBrightness(3, 0);
+    consoleDemoInit();
+    std::printf("\n Glimmerdeep stopped:\n\n %s\n\n Free memory: %u KB\n\n Turn the DS off and on.\n", what,
+                (unsigned)((getHeapLimit() - getHeapEnd() + mallinfo().fordblks) / 1024));
+    while (1) swiWaitForVBlank();
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
     Overlay::reserve(); // before the heap grows into the online code's region
+    std::set_terminate(onTerminate);
     char how[40];
     const char* argv0 = (argc > 0 && argv) ? argv[0] : nullptr;
     bool nitroOk = initNitroFs(argv0, how, sizeof(how));
@@ -110,6 +133,7 @@ int main(int argc, char* argv[]) {
         } else {
             swiWaitForVBlank();
         }
+        Gfx::commitFrame();
         g_scenes.render();
     }
     return 0;

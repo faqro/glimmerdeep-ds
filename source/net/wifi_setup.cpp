@@ -282,6 +282,7 @@ bool ensureConnected(bool forceChoose) {
     if (s_connected && !forceChoose) return true;
 
     drawStatusScreen("Starting Wi-Fi...");
+    Gfx::presentFrame();
     if (!s_hwInited) {
         if (!Wifi_InitDefault(INIT_ONLY)) {
             std::snprintf(s_status, sizeof(s_status), "HW ERR");

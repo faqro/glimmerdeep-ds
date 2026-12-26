@@ -4,7 +4,7 @@
 
 Port for the Nintendo DS based off [the original game build in Phaser](https://github.com/faqro/glimmerdeep).
 
-Besides solo play it has experimental join-only online co-op (CO-OP on the title menu) with games hosted on PC, 3DS, Wii, Wii U or Vita. Today's seeded floors are the same as the Phaser version's for the same date. To keep the load on the DS low, it asks other players for a smaller "lite feed" (its own room at a reduced rate, the rest of the floor only when it changes) and prefers not to forward other players' messages. The protocol is in `source/net/lite_feed.hpp`, shared with the other console ports and mirrored by the Phaser version's `LiteFeed.ts`.
+Besides solo play it has experimental join-only online co-op (CO-OP on the title menu) with games hosted on PC, 3DS, Wii, Wii U or Vita. Today's seeded floors are the same as the Phaser version's for the same date. To keep the load on the DS low, it asks other players for a smaller "lite feed" (its own room at a reduced rate, the rest of the floor only when it changes) and prefers not to forward other players' messages. So that states don't queue up behind a stall, the others pause the feed while the DS is silent, and it discards ones more than 5 s old unread. The protocol is in `source/net/lite_feed.hpp`, shared with the other console ports and mirrored by the Phaser version's `LiteFeed.ts`.
 
 ## Requirements
 
@@ -72,9 +72,11 @@ PLAY SOLO starts today's seeded run, exactly like the Phaser game. The date come
 
 The DS has 4 MB of RAM, so most of the game is read from the ROM file only when needed (NitroFS):
 
-- **Audio** is packed into one SDAT per context: `common` (menu/UI tones), `menu` (title and credits music), `game` (effects and floor music) and one per floor with ambience (rain, wind, acid rain, boss laugh). Online play uses `_lo` variants: IMA-ADPCM at a quarter of the sample rate.
-- **Sprites** share one 256-colour palette. The sheets are copied straight to VRAM; each floor's enemies are loaded when you reach it, and Nyarlathotep's body only on floor 7.
+- **Audio** is packed into one SDAT per context: `common` (menu/UI tones), `menu` (title and credits music), `game` (effects and floor music) and one per floor with ambience (rain, wind, acid rain, boss laugh). Single player loads the game effects and the first floor's rain at boot, so starting a run doesn't wait on the card; other ambiences load when their floor is reached, behind a black screen. Online play uses `_lo` variants: IMA-ADPCM at a quarter of the sample rate.
+- **Sprites** share one 256-colour palette. The sheets are copied straight to VRAM at boot; only Nyarlathotep's body is loaded on floor 7.
 - **Online code** (Wiistero, WebRTC, TLS, dswifi) is linked as an overlay (`online.ovl`, about 1.3 MB) that is only loaded when CO-OP is first opened. Until then that memory holds audio samples. `tools/link_online.py` writes `build/online_refs.txt`, which lists every reference from the resident program into the overlay.
+
+Text, the bottom-screen UI and scene changes are drawn off screen and shown during VBlank, so a half-drawn frame is never visible.
 
 ## Project layout
 

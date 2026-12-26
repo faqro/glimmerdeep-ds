@@ -65,7 +65,7 @@ static int s_netBossHitCdMs = 0;
 static int s_netTetherX = 0, s_netTetherY = 0;
 
 // DS send cadence (real time) and how far received motion is predicted ahead
-static constexpr int NET_PSTATE_INTERVAL_MS = 180;
+static constexpr int NET_PSTATE_INTERVAL_MS = 100;
 static constexpr int NET_RSYNC_INTERVAL_MS = 200;
 static constexpr int NET_PREDICT_MS = 250;
 static constexpr int NET_MAX_SHOTS_IN_PSTATE = 8;

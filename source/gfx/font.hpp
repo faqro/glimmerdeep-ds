@@ -23,6 +23,9 @@ enum TextColor : uint8_t {
 };
 
 void initFont(int mainBgId, int subBgId);
+// Copies the text layers composed in RAM to VRAM; call during VBlank
+void commitText();
+void restoreTextPalettes();
 
 // Extra 8x8 text-layer tiles built next to the glyphs (use palette 0; colors come from shared palette indices 2..15)
 inline constexpr uint16_t TILE_SOLID_BASE = 96;    // 14 tiles: solid fill of palette index 2..15

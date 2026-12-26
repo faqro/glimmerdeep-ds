@@ -471,7 +471,6 @@ ITCM_CODE void Renderer::drawTopEnemyFx(int x, int y, int spriteIdx, int frame, 
     fx.scaleX = fx.scaleY = scale256;
     fx.depth = 9000;
     uint8_t pal = hitFlashFill ? 1 : (uint8_t)tintSlot(tintRgb24);
-    ensureEnemy(spriteIdx, false); // summons and journal entries outside the floor's pool
     emit(x, y, SH16, vramAll_ + (spriteIdx + (frame & 1)) * 128, fx, pal, 1);
 }
 

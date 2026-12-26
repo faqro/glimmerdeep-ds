@@ -16,7 +16,8 @@ Renderer g_renderer;
 namespace {
 
 constexpr int ENEMY_END = Assets::ENEMY_BASE + Assets::ENEMY_COUNT * 2;
-static_assert(Assets::ENEMY_COUNT <= 64);
+
+int s_blankFrames = 0; // commitFrame() calls left until the screens come back after blankWhileLoading()
 
 // VRAM ignores byte writes, so file data goes through a buffer and is stored as halfwords
 bool readToVram(FILE* f, void* dst, size_t n) {
@@ -44,12 +45,39 @@ void loadFileToVram(const char* path, void* dst, size_t maxBytes) {
 
 } // namespace
 
+void commitFrame() {
+    g_renderer.commitSubUi();
+    commitText();
+    if (s_blankFrames && --s_blankFrames == 0) setBrightness(3, 0);
+}
+
+void presentFrame() {
+    swiWaitForVBlank();
+    commitFrame();
+}
+
+void blankWhileLoading() {
+    setBrightness(3, -16);
+    s_blankFrames = 2; // the next frame is drawn first, then shown complete
+}
+
+void Renderer::commitSubUi() {
+    if (!subUiVram_) return;
+    DC_FlushRange(subUiShadow_, sizeof(subUiShadow_));
+    dmaCopyHalfWords(3, subUiShadow_, subUiVram_, sizeof(subUiShadow_));
+}
+
+void Renderer::hideSprites() {
+    beginFrame();
+    endFrame();
+}
+
 void Renderer::loadSpriteSheets() {
     if (FILE* f = std::fopen("nitro:/gfx/sprites.pal", "rb")) {
         if (std::fread(spritePal_, 2, 256, f) != 256) std::memset(spritePal_, 0, sizeof(spritePal_));
         std::fclose(f);
     }
-    // common.bin holds every cell except the enemies, which are loaded per floor from enemies.bin
+    // common.bin holds every cell except the enemies (enemies.bin); both are loaded once, so no menu or floor waits for the card
     if (FILE* f = std::fopen("nitro:/gfx/common.bin", "rb")) {
         for (uint16_t* vram : {vramAll_, subVramAll_}) {
             std::fseek(f, 0, SEEK_SET);
@@ -58,29 +86,15 @@ void Renderer::loadSpriteSheets() {
         }
         std::fclose(f);
     }
+    loadFileToVram("nitro:/gfx/enemies.bin", vramAll_ + Assets::ENEMY_BASE * 128, Assets::ENEMY_COUNT * 512);
+    loadFileToVram("nitro:/gfx/enemies.bin", subVramAll_ + Assets::ENEMY_BASE * 128, Assets::ENEMY_COUNT * 512);
     loadFileToVram("nitro:/gfx/bosses.bin", vramBosses_, Assets::BOSS_COUNT * 2 * 1024);
-}
-
-void Renderer::ensureEnemy(int cell, bool sub) {
-    const unsigned i = (unsigned)(cell - Assets::ENEMY_BASE) >> 1;
-    if (i >= (unsigned)Assets::ENEMY_COUNT || ((enemyLoaded_[sub] >> i) & 1)) return;
-    if (!enemyFile_) enemyFile_ = std::fopen("nitro:/gfx/enemies.bin", "rb"); // kept open: reopening stalls a frame
-    if (!enemyFile_) return;
-    uint16_t* dst = (sub ? subVramAll_ : vramAll_) + (Assets::ENEMY_BASE + i * 2) * 128;
-    if (std::fseek(enemyFile_, (long)i * 512, SEEK_SET) == 0 && readToVram(enemyFile_, dst, 512)) enemyLoaded_[sub] |= 1ull << i;
 }
 
 void Renderer::setFloorSprites(int levelIndex) {
     const int lvl = std::max(0, std::min(levelIndex, 6));
     if (lvl == spriteFloor_) return;
     spriteFloor_ = lvl;
-    const Data::BiomeDef& b = Data::BIOMES[lvl];
-    auto load = [&](const char* id) {
-        if (const auto* d = Data::findEnemy(id)) ensureEnemy(Assets::findEnemySprite(d->spriteKey), false);
-    };
-    for (int i = 0; i < b.enemyPoolCount; i++) load(b.enemyPool[i]);
-    for (int i = 0; i < b.elitePoolCount; i++) load(b.elitePool[i]);
-    ensureEnemy(Assets::findEnemySprite("ally_skeleton"), false);
 
     if (lvl == 6 && !nyarBody_) {
         nyarBody_ = (uint8_t*)std::malloc(NyarArt::BODY_SIZE);
@@ -345,10 +359,12 @@ void Renderer::init() {
     std::memset(roomTiles_, 0, sizeof(roomTiles_));
     std::memset(topRoomMap_, 0, 64 * 64 * 2);
     std::memset(topWallMap_, 0, 64 * 64 * 2);
-    subUiMap_ = bgGetMapPtr(subUiBg_);
+    subUiVram_ = bgGetMapPtr(subUiBg_);
+    subUiMap_ = subUiShadow_;
 
     initFont(topTextBg_, subTextBg_);
     buildTopRoomTiles(bgGetGfxPtr(topRoomBg_), BG_PALETTE);
+    for (int i = 0; i < 16; i++) roomPal_[i] = BG_PALETTE[15 * 16 + i];
     buildProceduralRoomTiles(bgGetGfxPtr(subUiBg_), BG_PALETTE_SUB);
 
     // Load splash tiles (for title screen)
@@ -735,9 +751,11 @@ void Renderer::setSplashMode(bool enabled) {
         bgShow(topRoomBg_);
         bgShow(topWallBg_);
         bgShow(topTextBg_);
-        initFont(topTextBg_, subTextBg_);
-        buildTopRoomTiles(bgGetGfxPtr(topRoomBg_), BG_PALETTE);
-        buildProceduralRoomTiles(bgGetGfxPtr(subUiBg_), BG_PALETTE_SUB);
+        // The splash only overwrote the text palettes and nothing rewrites the tiles, so restore colours, not tiles
+        restoreTextPalettes();
+        clearText(false);
+        clearText(true);
+        for (int i = 0; i < 16; i++) BG_PALETTE[15 * 16 + i] = roomPal_[i];
         bgSetScroll(topTextBg_, 0, 0);
         bgSetScroll(subTextBg_, 0, 0);
         bgSetScroll(subUiBg_, 0, 0);
@@ -1116,7 +1134,6 @@ void Renderer::drawTopSlashCircle(int x, int y, int scale256, uint8_t pal, bool 
 
 void Renderer::drawSubItemIcon(int x, int y, int itemIconIdx) {
     if (oamSubIdx_ >= 128) return;
-    ensureEnemy(itemIconIdx, true); // the journal shows enemies; other cells are ignored
     oamSet(&oamSub, oamSubIdx_++, x, y, 1, 0,
            SpriteSize_16x16, SpriteColorFormat_256Color,
            offset256(subVramAll_, itemIconIdx, 256), -1, false, false, false, false, false);

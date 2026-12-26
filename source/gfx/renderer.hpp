@@ -63,8 +63,10 @@ public:
     void init(); // loads the sprite sheets and splash art from NitroFS
     void setSplashMode(bool enabled);
     const uint16_t* splashPal() const { return splashPal_; }
-    // Loads the floor's enemy sprites into VRAM (and Nyarlathotep's body into RAM on floor 7). Cheap when the floor is unchanged.
+    // Loads Nyarlathotep's body into RAM on floor 7 (enemy sprites are all in VRAM from boot). Cheap when the floor is unchanged.
     void setFloorSprites(int levelIndex);
+    void commitSubUi();
+    void hideSprites(); // clears every sprite on both screens (scene changes)
     void applyBiomePalette(const Data::BiomeDef& biome);
     void setBossGateColors(); // call after applyBiomePalette for rooms containing RT_BOSS_GATE tiles
     void setAnvilDoorColors(); // call after applyBiomePalette for rooms containing RT_ANVIL_DOOR tiles
@@ -196,12 +198,14 @@ private:
     // Assets loaded from NitroFS
     uint16_t spritePal_[256] = {};
     uint16_t splashPal_[16] = {};
-    FILE* enemyFile_ = nullptr;
-    uint64_t enemyLoaded_[2] = {0, 0}; // bit per enemy: cells present in main [0] / sub [1] sprite VRAM
+    uint16_t roomPal_[16] = {};
     int spriteFloor_ = -1;
     uint8_t* nyarBody_ = nullptr;
     void loadSpriteSheets();
-    void ensureEnemy(int cell, bool sub);
+
+    // The sub-screen UI is composed here and copied to VRAM during VBlank (commitSubUi)
+    uint16_t subUiShadow_[32 * 24] __attribute__((aligned(32))) = {};
+    uint16_t* subUiVram_ = nullptr;
 
     // Sprite fidelity state (renderer_sprites.cpp)
     uint32_t tintRgb_ = 0;
@@ -262,6 +266,11 @@ private:
 };
 
 extern Renderer g_renderer;
+
+// Screen updates are composed off screen and shown during VBlank, so nothing half-drawn or half-loaded is ever visible.
+void commitFrame();        // call right after a VBlank
+void presentFrame();       // wait for VBlank, then commitFrame(); for drawing a message before a slow call
+void blankWhileLoading();  // black screens until the next complete frame, for when something slow loads mid-frame
 
 // Drop-in for libnds oamSet() for the cases used here (1D-mapped 256-colour or bitmap sprites, never hidden): writes the three
 // attribute halfwords once. oamSet() updates ~16 bitfields with one read-modify-write each, which dominated the per-sprite cost.

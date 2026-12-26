@@ -24,6 +24,8 @@ void SceneManager::start(SceneId id) {
         g_audio.setOnlineMode(false);
     }
     current_ = id;
+    swiWaitForVBlank(); // switch screens during VBlank and show the new one only once it is drawn
+    Gfx::g_renderer.hideSprites();
     SceneUi::resetBackdrop();
     g_audio.stopAllGameplayLoops();
     switch (id) {
@@ -39,6 +41,12 @@ void SceneManager::start(SceneId id) {
         case SceneId::lobby:        SceneUi::setSplash(false); lobbySceneEnter(); break;
         default: break;
     }
+    showScene();
+}
+
+void SceneManager::showScene() {
+    render();
+    Gfx::presentFrame();
 }
 
 void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturnToMenu) {
@@ -47,18 +55,24 @@ void SceneManager::startNewRun(bool tutorial, uint32_t seed, bool tutorialReturn
     current_ = SceneId::game;
     tutorialReturnToMenu_ = tutorial && tutorialReturnToMenu;
     runUsedCheats_ = g_save.settings().cheatMode != CheatMode::off;
+    Gfx::blankWhileLoading(); // building the floor takes a few frames: cut to black instead of showing it being drawn
+    Gfx::g_renderer.hideSprites();
     SceneUi::setSplash(false);
     SceneUi::resetBackdrop();
     gameSceneEnter(tutorial, seed);
+    showScene();
 }
 
 void SceneManager::startMultiplayerRun(uint32_t seed, int levelIndex) {
     current_ = SceneId::game;
     tutorialReturnToMenu_ = false;
     runUsedCheats_ = false;
+    Gfx::blankWhileLoading();
+    Gfx::g_renderer.hideSprites();
     SceneUi::setSplash(false);
     SceneUi::resetBackdrop();
     gameSceneEnterMp(seed, levelIndex);
+    showScene();
 }
 
 void SceneManager::finishMultiplayerRun(const RunResult& res) {
@@ -229,7 +243,7 @@ namespace {
 
 constexpr int MENU_BTN_COUNT = 6;
 const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "CO-OP", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
-constexpr const char* GAME_VERSION = "v1.11.7";
+constexpr const char* GAME_VERSION = "v1.11.8";
 
 constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 3, BTN_STEP = 3;
 
@@ -284,7 +298,7 @@ void openCoop() {
         Gfx::clearText(true);
         Gfx::g_renderer.clearSubUi();
         Gfx::drawTextCentered(true, 11, "Loading online mode...", Gfx::COL_YELLOW);
-        swiWaitForVBlank();
+        Gfx::presentFrame();
         if (!Overlay::load()) {
             g_audio.reload();
             redrawMenuSub();

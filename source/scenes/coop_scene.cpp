@@ -88,6 +88,7 @@ void doJoin() {
     Gfx::g_renderer.clearSubUi();
     Gfx::drawTextCentered(true, 10, "Connecting to room...", Gfx::COL_YELLOW);
     Gfx::drawTextCentered(true, 12, "Please wait (DS TLS is slow)", Gfx::COL_GRAY);
+    Gfx::presentFrame();
 
     g_audio.suspendMusic();
     g_net.joinGame(code);
