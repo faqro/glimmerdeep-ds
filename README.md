@@ -8,7 +8,7 @@ Besides solo play it has experimental join-only online co-op (CO-OP on the title
 
 ## Requirements
 
-- [BlocksDS](https://blocksds.skylyrac.net/docs/) with the [Wonderful Toolchain](https://wonderful.asie.pl/docs/getting-started/) (`arm-none-eabi` GCC, `ndstool`, `grit`, `maxmod`, `libnds`, `libfat`, `dswifi`).
+- [BlocksDS](https://blocksds.skylyrac.net/docs/) with the [Wonderful Toolchain](https://wonderful.asie.pl/docs/getting-started/) (`arm-none-eabi` GCC, `ndstool`, `grit`, `maxmod`, `libnds`, `libfat`, `dswifi`). Use the BlocksDS release the Wiistero pack was built with (the `toolchain` field in `wiistero/*.pack.json`, currently v1.25.0): newer releases can fail to link it. GitHub Actions picks that release automatically.
   - Linux / macOS: install the Wonderful Toolchain to `/opt/wonderful`, then:
     ```sh
     wf-pacman -Syu

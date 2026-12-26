@@ -9,10 +9,35 @@ permissions:
   contents: write
 
 jobs:
+  # The pack in wiistero/ is a static library, so the ROM is built with the same BlocksDS release it was built with
+  # (recorded in its .pack.json). Newer releases can clash with it: 2.1.0's libnds added a nanosleep the pack also has.
+  pack-toolchain:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read the pack's BlocksDS version
+        id: read
+        run: |
+          shopt -s nullglob
+          packs=(wiistero/wiistero-*.pack.json)
+          if [ "${#packs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one wiistero-*.pack.json in wiistero/, found ${#packs[@]}"
+            exit 1
+          fi
+          version=$(jq -r '.toolchain.compiler' "${packs[0]}" | grep -oP '^BlocksDS \Kv[0-9]+\.[0-9]+\.[0-9]+') \
+            || { echo "::error::No BlocksDS version in ${packs[0]}"; exit 1; }
+          echo "Building with BlocksDS $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   build-nds:
+    needs: pack-toolchain
     runs-on: ubuntu-latest
     container:
-      image: skylyrac/blocksds:slim-latest
+      image: skylyrac/blocksds:slim-${{ needs.pack-toolchain.outputs.version }}
 
     steps:
       - name: Checkout repository
