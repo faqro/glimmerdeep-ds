@@ -13,29 +13,19 @@
 #include <cstring>
 #include <ctime>
 #include <malloc.h>
+#include <mutex>
+#include <string_view>
 #include <sys/stat.h>
 
 extern "C" uint64_t wiistero_nds_now_ms(void);
 
 namespace Net {
 
-bool g_onlineActive = false;
 Session g_net;
-
-void updateIfOnline() {
-    if (g_onlineActive) g_net.update();
-}
-
-void shutdownIfActive() {
-    if (g_onlineActive || g_net.started()) {
-        g_net.shutdown();
-    }
-    g_onlineActive = false;
-}
 
 namespace {
 
-constexpr const char* APP_ID = "glimmerdeep-roguelike-v3"; // MultiplayerSystem.ts APP_ID
+constexpr const char* APP_ID = "glimmerdeep-roguelike-v4"; // MultiplayerSystem.ts APP_ID
 constexpr int64_t HEARTBEAT_INTERVAL_MS = 4000;
 constexpr int64_t PEER_STALE_TIMEOUT_MS = 16000;
 constexpr size_t MAX_SEEN_RELAY = 128;
@@ -137,11 +127,13 @@ int64_t Session::nowMs() const { return (int64_t)wiistero_nds_now_ms(); }
 int64_t Session::epochMs() const { return wiistero::unixTime() * 1000; }
 
 void Session::log(const char* fmt, ...) {
+    static std::mutex s_logMutex;
     char buf[128];
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+    std::lock_guard<std::mutex> lock(s_logMutex);
     nocashMessage(buf);
     logLines_.emplace_back(buf);
     if (logLines_.size() > MAX_LOG_LINES) logLines_.erase(logLines_.begin());
@@ -294,6 +286,10 @@ void Session::teardownRoom() {
     seenRelay_.clear();
     seenRelayOrder_.clear();
     relaysUp_ = 0;
+    lite_.clear();
+    pstateTakenAt_.clear();
+    viewGx_ = viewGy_ = viewLevel_ = -1;
+    wsyncTakenAt_ = rsyncTakenAt_ = 0;
 }
 
 void Session::disconnect() {
@@ -383,6 +379,7 @@ Json Session::lobbyJson(const LobbyPlayer& p) const {
     j.set("isHost", false); // DS can never be host
     j.set("noHost", true);  // DS-aware peers skip this peer in host migration
     j.set("joinedAt", NO_HOST_JOINED_AT);
+    Lite::writeCaps(j, p.peerId == localPeerId ? localCaps() : p.caps);
     return j;
 }
 
@@ -452,6 +449,13 @@ void Session::setupRoom() {
             dispatch(ch, j, ctx.peerId);
         });
     }
+    // The DS draws no remote attack animations; older peers also send state far faster than it can parse
+    act_[CH_ATTACK].setPayloadFilter([](const std::string&, const uint8_t*, size_t) { return false; });
+    for (int ch : { CH_PSTATE, CH_WSYNC, CH_RSYNC }) {
+        act_[ch].setPayloadFilter([this, ch](const std::string& peer, const uint8_t* data, size_t len) {
+            return wantPayload(ch, peer, data, len);
+        });
+    }
     relayAct_ = room_->makeAction("relay");
     relayAct_.onMessage([this](const wiistero::Payload& p, const wiistero::PeerContext& ctx) {
         if (p.isJson()) handleRelay(p.json, ctx.peerId);
@@ -480,6 +484,85 @@ void Session::update() {
     }
 }
 
+// ---------------------------------------------------------------- low-bandwidth mode
+
+// Reads the integer after `key` in the first bytes of a JSON message without parsing it
+static int peekInt(std::string_view head, const char* key, int fallback) {
+    const size_t at = head.find(key);
+    if (at == std::string_view::npos) return fallback;
+    size_t i = at + std::strlen(key);
+    const bool negative = i < head.size() && head[i] == '-';
+    if (negative) i++;
+    if (i >= head.size() || head[i] < '0' || head[i] > '9') return fallback;
+    int v = 0;
+    while (i < head.size() && head[i] >= '0' && head[i] <= '9') v = v * 10 + (head[i++] - '0');
+    return negative ? -v : v;
+}
+
+// Runs before a message is parsed. Lite messages are already trimmed and paced by their sender; from older peers, keep
+// about 8 pstates a second per peer, 7 rsyncs a second for the room on screen and 1 wsync a second.
+bool Session::wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len) {
+    const std::string_view head((const char*)data, std::min<size_t>(len, 96));
+    if (head.rfind("{\"lite\":", 0) == 0) return true;
+    const int64_t now = nowMs();
+    if (ch == CH_WSYNC) {
+        const int level = peekInt(head, "\"levelIndex\":", -1);
+        if (level == viewLevel_ && now - wsyncTakenAt_ < 1000) return false;
+        viewLevel_ = level;
+        wsyncTakenAt_ = now;
+        return true;
+    }
+    if (ch == CH_RSYNC) {
+        if (!runActive || peekInt(head, "\"gx\":", viewGx_) != viewGx_ || peekInt(head, "\"gy\":", viewGy_) != viewGy_) return false;
+        if (now - rsyncTakenAt_ < 140) return false;
+        rsyncTakenAt_ = now;
+        return true;
+    }
+    int64_t& at = pstateTakenAt_[peer];
+    if (now - at < 120) return false;
+    at = now;
+    return true;
+}
+
+Lite::Caps Session::localCaps() const {
+    Lite::Caps c;
+    c.noRelay = true;
+    c.hasLinks = true;
+    c.links.assign(directPeers_.begin(), directPeers_.end());
+    c.profile.lite = true;
+    c.profile.pstateMs = 150;
+    c.profile.rsyncMs = 150;
+    c.profile.wsyncMs = 1000;
+    c.profile.sync = syncEpoch_;
+    return c;
+}
+
+std::map<std::string, Lite::Caps> Session::peerCaps() const { return Lite::capsOf(players, localPeerId); }
+
+// Others route relayed messages by who is directly connected to whom
+void Session::announceLinks() {
+    if (LobbyPlayer* me = self()) sendChannel(CH_LOBBY, lobbyJson(*me), "", true);
+}
+
+void Session::requestFullSync() {
+    syncEpoch_++;
+    wsyncTakenAt_ = 0;
+    announceLinks();
+}
+
+// Full-rate peers get `data` as before; lite peers their own trimmed, paced copy
+void Session::sendFeed(int ch, const Json& data) {
+    if (!room_ || !act_[ch].valid()) return;
+    const Lite::Feed feed = ch == CH_PSTATE ? Lite::Feed::player
+                            : ch == CH_RSYNC ? Lite::Feed::room
+                                             : Lite::Feed::none; // lite peers draw no remote attacks
+    const bool split = Lite::sendSplit(
+        lite_, feed, act_[ch], data, players, localPeerId, directPeers_, nowMs(),
+        [&](const std::string& to) { sendRelay(ch, data, to, localPeerId, ""); },
+        [&](const std::string& to, const Json& out) { sendChannel(ch, out, to, false); });
+    if (!split) sendChannel(ch, data, "", false);
+}
+
 // ---------------------------------------------------------------- sending
 
 bool Session::markSeenRelay(const std::string& id) {
@@ -493,8 +576,12 @@ bool Session::markSeenRelay(const std::string& id) {
     return true;
 }
 
-void Session::sendRelay(int ch, const Json& data, const std::string& to, const std::string& from, const std::string& excludePeer) {
+void Session::sendRelay(int ch, const Json& data, const std::string& to, const std::string& from, const std::string& excludePeer,
+                        bool directCopy) {
     if (!relayAct_.valid() || directPeers_.empty()) return;
+    const std::vector<std::string> targets =
+        Lite::relayTargets(localPeerId, true, directPeers_, peerCaps(), from, to, excludePeer, directCopy);
+    if (targets.empty()) return;
     char idbuf[80];
     std::snprintf(idbuf, sizeof(idbuf), "%s_%d_%lld", from.c_str(), ++relaySeq_, (long long)epochMs());
     const std::string id = idbuf;
@@ -506,13 +593,7 @@ void Session::sendRelay(int ch, const Json& data, const std::string& to, const s
     env.set("ttl", 3);
     env.set("ch", channelName(ch));
     env.set("data", data);
-    if (to != "*" && directPeers_.count(to)) {
-        relayAct_.sendTo(to, env);
-        return;
-    }
-    for (const auto& dp : directPeers_) {
-        if (dp != excludePeer) relayAct_.sendTo(dp, env);
-    }
+    for (const auto& dp : targets) relayAct_.sendTo(dp, env);
 }
 
 void Session::sendRelayPeerLeft(const std::string& leftId, const std::string& excludePeer) {
@@ -527,7 +608,7 @@ void Session::sendChannel(int ch, const Json& data, const std::string& target, b
         return;
     }
     act_[ch].send(data);
-    if (alwaysRelayBroadcast || players.size() > directPeers_.size() + 1) sendRelay(ch, data, "*", localPeerId, "");
+    if (alwaysRelayBroadcast || players.size() > directPeers_.size() + 1) sendRelay(ch, data, "*", localPeerId, "", true);
 }
 
 void Session::broadcastLobbySelf(bool ready) {
@@ -544,13 +625,13 @@ void Session::broadcastLobbySelf(bool ready) {
 }
 
 void Session::broadcastPlayerState(const Json& state) {
-    if (mode != Mode::solo) sendChannel(CH_PSTATE, state, "", false);
+    if (mode != Mode::solo) sendFeed(CH_PSTATE, state);
 }
 void Session::broadcastRoomSync(const Json& sync) {
-    if (mode != Mode::solo) sendChannel(CH_RSYNC, sync, "", false);
+    if (mode != Mode::solo) sendFeed(CH_RSYNC, sync);
 }
 void Session::broadcastAttack(const Json& ev) {
-    if (mode != Mode::solo) sendChannel(CH_ATTACK, ev, "", false);
+    if (mode != Mode::solo) sendFeed(CH_ATTACK, ev);
 }
 void Session::broadcastInteract(const Json& ev) {
     if (mode != Mode::solo) sendChannel(CH_INTERACT, ev, "", false);
@@ -577,6 +658,7 @@ void Session::dispatch(int ch, const Json& data, const std::string& from) {
             }
             break;
         case CH_PSTATE:
+            lite_.seePlayerState(from, data);
             if (onRemotePlayerState) onRemotePlayerState(data, from);
             break;
         case CH_WSYNC:
@@ -615,6 +697,8 @@ void Session::handleLobby(const Json& info, const std::string& from) {
     LobbyPlayer full = lobbyFrom(info, from);
     LobbyPlayer* existing = findPlayer(from);
     const bool isNew = existing == nullptr;
+    if (existing) full.caps = existing->caps;
+    Lite::readCaps(info, full.caps);
     if (existing) *existing = full;
     else players.push_back(full);
 
@@ -654,14 +738,11 @@ void Session::handleRelay(const Json& env, const std::string& ctxPeer) {
     }
 
     if (to != localPeerId && ttl > 1 && relayAct_.valid()) {
+        // The DS only forwards when nobody else links the sender to the recipient
         Json next = env;
         next.set("ttl", ttl - 1);
-        if (to != "*" && directPeers_.count(to)) {
-            relayAct_.sendTo(to, next);
-        } else {
-            for (const auto& dp : directPeers_) {
-                if (dp != ctxPeer && dp != from) relayAct_.sendTo(dp, next);
-            }
+        for (const auto& dp : Lite::relayTargets(localPeerId, true, directPeers_, peerCaps(), from, to, ctxPeer, false)) {
+            if (dp != from) relayAct_.sendTo(dp, next);
         }
     }
 }
@@ -671,7 +752,7 @@ void Session::handlePeerJoin(const std::string& peerId) {
     lastSeen_[peerId] = nowMs();
     connectionError.clear();
     log("peer joined %.8s", peerId.c_str());
-    if (LobbyPlayer* me = self()) sendChannel(CH_LOBBY, lobbyJson(*me), peerId, false);
+    announceLinks();
     for (const auto& p : players) {
         if (p.peerId != localPeerId && p.peerId != peerId) sendRelay(CH_LOBBY, lobbyJson(p), peerId, p.peerId, "");
     }
@@ -683,6 +764,7 @@ void Session::handlePeerLeaveRoom(const std::string& peerId) {
     directPeers_.erase(peerId);
     if (!directPeers_.empty()) sendRelayPeerLeft(peerId, peerId);
     handlePeerLeave(peerId);
+    announceLinks();
 }
 
 void Session::syncRosterFromHost(const Json& lobbyPlayers) {
@@ -701,8 +783,10 @@ void Session::syncRosterFromHost(const Json& lobbyPlayers) {
             ex->name = f.name;
             ex->paletteId = f.paletteId;
             ex->ready = f.ready;
+            Lite::readCaps(lp, ex->caps);
         } else if ((int)players.size() < MAX_PLAYERS) {
             players.push_back(lobbyFrom(lp, pid));
+            Lite::readCaps(lp, players.back().caps);
         }
     }
     std::vector<std::string> gone;
@@ -722,6 +806,8 @@ void Session::handlePeerLeave(const std::string& peerId) {
     players.erase(std::remove_if(players.begin(), players.end(), [&](const LobbyPlayer& p) { return p.peerId == peerId; }), players.end());
     lastSeen_.erase(peerId);
     directPeers_.erase(peerId);
+    lite_.forget(peerId);
+    pstateTakenAt_.erase(peerId);
     if (onPeerLeft) onPeerLeft(peerId, had ? &leavingCopy : nullptr);
 
     if (had && leavingCopy.isHost) {
@@ -753,8 +839,9 @@ void Session::handlePeerLeave(const std::string& peerId) {
 void Session::heartbeat() {
     if (!room_) return;
     const int64_t now = nowMs();
+    bool linksChanged = false;
     for (const auto& peerId : room_->getPeers()) {
-        directPeers_.insert(peerId);
+        linksChanged |= directPeers_.insert(peerId).second;
         if (!findPlayer(peerId)) {
             if (LobbyPlayer* me = self()) sendChannel(CH_LOBBY, lobbyJson(*me), peerId, false);
         }
@@ -774,6 +861,7 @@ void Session::heartbeat() {
         directPeers_.erase(s);
         handlePeerLeave(s);
     }
+    if (linksChanged || !stale.empty()) announceLinks();
 }
 
 } // namespace Net

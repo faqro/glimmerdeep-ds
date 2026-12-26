@@ -18,7 +18,7 @@ using Net::g_net;
 // ---- DS Join-Only CO-OP Menu ----
 // DS users cannot create online games and can never become host. Wiistero is only initialized
 // when the user picks JOIN CO-OP; returning to the main menu shuts Wiistero down completely
-// and restores singleplayer audio.
+// and restores full-quality audio.
 namespace {
 
 constexpr int ROW_JOIN = 0, ROW_NAME = 1, ROW_SKIN = 2, ROW_NET = 3, ROW_WIFI = 4, ROW_BACK = 5, ROW_COUNT = 6;
@@ -51,7 +51,7 @@ void redraw() {
     Gfx::drawTextCentered(false, 8, "3DS, Wii, Wii U, or Vita.", Gfx::COL_WHITE);
     Gfx::drawTextCentered(false, 11, "Enter the host's 4-letter", Gfx::COL_GRAY);
     Gfx::drawTextCentered(false, 13, "invite code under JOIN CO-OP.", Gfx::COL_GRAY);
-    Gfx::drawTextCentered(false, 16, "Audio is disabled online", Gfx::COL_GRAY);
+    Gfx::drawTextCentered(false, 16, "Online uses low-quality audio", Gfx::COL_GRAY);
     Gfx::drawTextCentered(false, 17, "to free RAM for Wi-Fi/WebRTC.", Gfx::COL_GRAY);
     char heapLine[36];
     std::snprintf(heapLine, sizeof(heapLine), "Free RAM: %lu KB", (unsigned long)Net::Session::freeHeapKb());
@@ -89,7 +89,9 @@ void doJoin() {
     Gfx::drawTextCentered(true, 10, "Connecting to room...", Gfx::COL_YELLOW);
     Gfx::drawTextCentered(true, 12, "Please wait (DS TLS is slow)", Gfx::COL_GRAY);
 
+    g_audio.suspendMusic();
     g_net.joinGame(code);
+    g_audio.resumeMusic();
     if (!g_net.connectionError.empty()) {
         std::snprintf(s_status, sizeof(s_status), "%.30s", g_net.connectionError.c_str());
         g_net.disconnect();
@@ -128,6 +130,7 @@ void activate(int row) {
             redraw();
             break;
         case ROW_WIFI:
+            g_net.shutdown(); // a client created on the old network must not survive a network change
             WifiSetup::ensureConnected(true);
             redraw();
             break;
@@ -141,7 +144,7 @@ void activate(int row) {
 
 void coopSceneEnter() {
     g_net.disconnect();
-    // Free all maxmod SFX RAM and stop BGM streaming while in online mode.
+    // Swap to the low-quality ("_lo") audio banks to leave RAM and CPU for the connection.
     g_audio.setOnlineMode(true);
     if (!s_settingsLoaded) {
         g_net.loadSettings();

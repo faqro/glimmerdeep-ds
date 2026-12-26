@@ -11,9 +11,10 @@ GAME_AUTHOR	:= Faraaz Jan
 GAME_ICON	:= $(BLOCKSDS)/sys/icon.gif
 
 SOURCEDIRS	:= source
-INCLUDEDIRS	:= source
+# Put Wiistero's compat headers ahead of $(LIBDIRS)/include so they shadow newer libnds headers (e.g. pthread.h).
+INCLUDEDIRS	:= build/wiistero/include-compat build/wiistero/include source build/gen
 GFXDIRS		:= gfx
-AUDIODIRS	:= audio
+AUDIODIRS	:=
 NITROFSDIR	:= nitrofs
 
 DEFINES		:=
@@ -28,6 +29,10 @@ include $(WIISTERO_MK)
 else
 $(error Failed to unpack Wiistero DS pack from wiistero/)
 endif
+# Sprite sheets (gfx_nitro/) and SDAT audio (audio/, audio_bgm/) loaded from NitroFS on demand
+ifneq ($(shell python3 tools/build_assets.py $(BLOCKSDS)/tools/grit/grit >&2 && echo ok),ok)
+$(error Failed to build the NitroFS assets)
+endif
 endif
 
 LIBS		:= $(WIISTERO_LIBS) -lmm9 -lnds9
@@ -39,9 +44,14 @@ LDFLAGS		+= $(WIISTERO_LDFLAGS)
 
 include $(BLOCKSDS)/sys/default_makefiles/rom_arm9/Makefile
 
+# Online-only code is linked into nitro:/online.ovl instead of the resident program (see tools/link_online.py)
+LD		:= BLOCKSDS=$(BLOCKSDS) python3 tools/link_online.py $(PREFIX)gcc
+$(ELF): tools/link_online.py
+
 # DS-only header (unit code 0). The default `glimmerdeep.nds` keeps the homebrew game code ('####'), which is what flash carts (R4, Acekard, ...)
 # expect: they patch DLDI, pass the ROM path so NitroFS works, and saves go to the SD card.
-NDSTOOL_ARGS += -uc 0
+NDSTOOL_ARGS += -uc 0 -d build/nitrogen
+$(ROM): $(shell find build/nitrogen nitrofs -type f ! -name online.ovl 2>/dev/null)
 
 # `make emu` additionally writes glimmerdeep-emu.nds with a real game code. Emulators then treat it as a cartridge with backup memory
 # (saves work without an SD card). Do not use that file on a flash cart.

@@ -9,6 +9,7 @@
 #include "core/input.hpp"
 #include "core/save.hpp"
 #include "core/audio.hpp"
+#include "core/overlay.hpp"
 #include "net/online_gate.hpp"
 #include "gfx/renderer.hpp"
 #include "scenes/scenes.hpp"
@@ -44,7 +45,7 @@ bool findRomOnSd(const char* dir, int depth, char* out, size_t outLen) {
 }
 
 bool nitroFilesReadable() {
-    FILE* f = std::fopen("nitro:/soundbank.bin", "rb");
+    FILE* f = std::fopen("nitro:/audio/common.sdat", "rb");
     if (!f) return false;
     std::fclose(f);
     return true;
@@ -72,15 +73,24 @@ bool initNitroFs(const char* argv0, char* how, size_t howLen) {
     return false;
 }
 
+// Sprites, audio and the online code are all loaded from the ROM file, so there is nothing to run without it.
+void fatalNoNitro(const char* how) {
+    consoleDemoInit();
+    std::printf("\n Glimmerdeep could not read\n its game data.\n\n %s\n\n Put glimmerdeep.nds in the\n root of the SD card and\n launch it again.\n", how);
+    while (1) swiWaitForVBlank();
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
+    Overlay::reserve(); // before the heap grows into the online code's region
     char how[40];
     const char* argv0 = (argc > 0 && argv) ? argv[0] : nullptr;
     bool nitroOk = initNitroFs(argv0, how, sizeof(how));
+    if (!nitroOk) fatalNoNitro(how);
     // Music is streamed from the ROM file on the SD card: without a lookup cache every backwards seek (looping a track, resuming one) walks the
     // FAT cluster chain from the start of the 26 MB file and stalls the audio.
-    if (nitroOk) nitroFSInitLookupCache(96 * 1024);
+    nitroFSInitLookupCache(96 * 1024);
     g_save.init();
     g_audio.init(nitroOk);
     g_audio.setDiagnostics(how, argv0 ? argv0 : "(NO ARGV)");
@@ -90,11 +100,8 @@ int main(int argc, char* argv[]) {
 
     while (1) {
         g_input.update();
-        if (Net::isOnlineActive()) {
-            Net::updateIfOnline();
-        } else {
-            g_audio.update();
-        }
+        Net::updateIfOnline();
+        g_audio.update();
         g_scenes.update();
 
         if (Net::isOnlineActive()) {

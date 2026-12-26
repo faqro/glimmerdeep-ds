@@ -1,6 +1,6 @@
 $srcDir = "C:\Users\faraa\OneDrive\Desktop\glimmerdeep\src\audio"
 $sfxOut = "C:\Users\faraa\OneDrive\Desktop\glimmerdeep-ds\audio"
-$bgmOut = "C:\Users\faraa\OneDrive\Desktop\glimmerdeep-ds\nitrofs\bgm"
+$bgmOut = "C:\Users\faraa\OneDrive\Desktop\glimmerdeep-ds\audio_bgm"
 
 New-Item -ItemType Directory -Force -Path $sfxOut, $bgmOut | Out-Null
 

@@ -96,8 +96,15 @@ int collectAps(Wifi_AccessPoint* out, int cap) {
     return count;
 }
 
-bool scanForSaved(const char* ssid, Wifi_AccessPoint& match) {
+// Restarting a scan while already scanning leaves dswifi's AP list empty, so go through normal mode first.
+void startScan() {
+    Wifi_DisconnectAP();
+    for (int i = 0; i < 6; i++) NetUi::yieldVBlank();
     Wifi_ScanModeFilter(WSCAN_LIST_AP_ALL);
+}
+
+bool scanForSaved(const char* ssid, Wifi_AccessPoint& match) {
+    startScan();
     const size_t targetLen = std::strlen(ssid);
     for (int frame = 0; frame < 300; frame++) {
         NetUi::yieldVBlank();
@@ -145,8 +152,10 @@ bool connectAp(Wifi_AccessPoint* ap, const char* key) {
 }
 
 bool chooseAp(Wifi_AccessPoint& chosen, bool& rescan) {
-    Wifi_ScanModeFilter(WSCAN_LIST_AP_ALL);
+    startScan();
     static Wifi_AccessPoint list[kMaxScanAps];
+    Saved saved;
+    bool hasSaved = loadSaved(saved);
     int count = 0;
     int selected = 0;
     int top = 0;
@@ -159,6 +168,12 @@ bool chooseAp(Wifi_AccessPoint& chosen, bool& rescan) {
         g_input.update();
         if (g_input.down & KEY_B) return false;
         if (g_input.down & KEY_R) { rescan = true; return false; }
+        if (hasSaved && ((g_input.down & KEY_X) || (g_input.touchDown && SceneUi::touchInTiles(11, 20, 10, 3)))) {
+            forgetSaved();
+            hasSaved = false;
+            redraw = true;
+            continue;
+        }
         if ((g_input.down & KEY_A) && count > 0 && selected < count) {
             chosen = list[selected];
             return true;
@@ -182,8 +197,8 @@ bool chooseAp(Wifi_AccessPoint& chosen, bool& rescan) {
                     return true;
                 }
             }
-            if (SceneUi::touchInTiles(2, 20, 12, 3)) { rescan = true; return false; }
-            if (SceneUi::touchInTiles(18, 20, 12, 3)) return false;
+            if (SceneUi::touchInTiles(1, 20, 9, 3)) { rescan = true; return false; }
+            if (SceneUi::touchInTiles(22, 20, 9, 3)) return false;
         }
         if (tick++ % 30 == 0) {
             count = collectAps(list, kMaxScanAps);
@@ -197,8 +212,12 @@ bool chooseAp(Wifi_AccessPoint& chosen, bool& rescan) {
             Gfx::g_renderer.clearSubUi();
             char hdr[36];
             std::snprintf(hdr, sizeof(hdr), "WI-FI NETWORKS (%d)", count);
-            Gfx::drawTextCentered(true, 1, hdr, Gfx::COL_PINK);
-            Gfx::drawTextCentered(true, 3, "A: Pick | R: Rescan | B: Back", Gfx::COL_GRAY);
+            Gfx::drawTextCentered(true, 0, hdr, Gfx::COL_PINK);
+            Gfx::drawTextCentered(true, 3, hasSaved ? "A:Pick R:Rescan X:Forget B:Back" : "A: Pick | R: Rescan | B: Back", Gfx::COL_GRAY);
+            char savedLine[32];
+            if (hasSaved) std::snprintf(savedLine, sizeof(savedLine), "Saved: %.24s", saved.ssid);
+            else std::snprintf(savedLine, sizeof(savedLine), "No saved network");
+            Gfx::drawTextCentered(true, 2, savedLine, Gfx::COL_SKY);
             if (count == 0) {
                 Gfx::drawTextCentered(true, 10, "Scanning...", Gfx::COL_YELLOW);
             } else {
@@ -212,8 +231,9 @@ bool chooseAp(Wifi_AccessPoint& chosen, bool& rescan) {
                     Gfx::drawText(true, 2, 6 + i * 2, Wifi_ApSecurityTypeString(ap.security_type), Gfx::COL_GRAY);
                 }
             }
-            SceneUi::drawButton(2, 20, 12, "RESCAN", false);
-            SceneUi::drawButton(18, 20, 12, "CANCEL", false);
+            SceneUi::drawButton(1, 20, 9, "RESCAN", false);
+            if (hasSaved) SceneUi::drawButton(11, 20, 10, "FORGET", false);
+            SceneUi::drawButton(22, 20, 9, "CANCEL", false);
         }
     }
 }
@@ -228,17 +248,37 @@ bool waitRetry(const char* msg) {
     }
 }
 
+void markDisconnected() {
+    s_connected = false;
+    std::snprintf(s_status, sizeof(s_status), "OFF");
+}
+
+void markConnected() {
+    updateIpStatus();
+    wiistero_nds_wifi_adopt();
+    s_connected = true;
+}
+
+bool joinSaved() {
+    Saved saved;
+    if (!loadSaved(saved)) return false;
+    drawStatusScreen("Joining saved network:", saved.ssid, "B: Choose another");
+    Wifi_AccessPoint ap{};
+    if (!scanForSaved(saved.ssid, ap) || !connectAp(&ap, saved.key)) return false;
+    markConnected();
+    return true;
+}
+
 } // namespace
 
 bool isConnected() { return s_connected; }
 const char* statusText() { return s_status; }
 
-void forgetSaved() {
-    std::remove(kConfigPath);
-    if (!s_connected) std::snprintf(s_status, sizeof(s_status), "OFF");
-}
+void forgetSaved() { std::remove(kConfigPath); }
 
 bool ensureConnected(bool forceChoose) {
+    // The access point can drop us while we are away from the online menus.
+    if (s_connected && Wifi_AssocStatus() != ASSOCSTATUS_ASSOCIATED) markDisconnected();
     if (s_connected && !forceChoose) return true;
 
     drawStatusScreen("Starting Wi-Fi...");
@@ -256,26 +296,18 @@ bool ensureConnected(bool forceChoose) {
         s_hwInited = true;
     }
 
-    if (!forceChoose) {
-        Saved saved;
-        if (loadSaved(saved)) {
-            drawStatusScreen("Joining saved network:", saved.ssid, "B: Choose another");
-            Wifi_AccessPoint ap{};
-            if (scanForSaved(saved.ssid, ap) && connectAp(&ap, saved.key)) {
-                updateIpStatus();
-                wiistero_nds_wifi_adopt();
-                s_connected = true;
-                return true;
-            }
-        }
-    }
+    if (!forceChoose && joinSaved()) return true;
+
+    // Scanning leaves the current access point; cancelling rejoins the saved one.
+    const bool wasConnected = s_connected;
+    markDisconnected();
 
     for (;;) {
         Wifi_AccessPoint ap{};
         bool rescan = false;
         if (!chooseAp(ap, rescan)) {
             if (rescan) continue;
-            return s_connected;
+            return wasConnected && joinSaved();
         }
 
         Saved entry;
@@ -297,12 +329,10 @@ bool ensureConnected(bool forceChoose) {
         drawStatusScreen("Connecting to:", entry.ssid, "B: Cancel");
         if (connectAp(&ap, entry.key)) {
             saveConfig(entry);
-            updateIpStatus();
-            wiistero_nds_wifi_adopt();
-            s_connected = true;
+            markConnected();
             return true;
         }
-        if (!waitRetry("Connection failed.")) return s_connected;
+        if (!waitRetry("Connection failed.")) return wasConnected && joinSaved();
     }
 }
 

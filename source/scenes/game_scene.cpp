@@ -1654,8 +1654,6 @@ static void gameSceneEnterImpl(bool tutorial, uint32_t seed, int levelIndex, boo
     Gfx::invalidateTextCache();
     s_player = PlayerState{};
     s_mp = multiplayer;
-    s_mpPstateMs = 0;
-    s_mpRsyncMs = 0;
     s_mpEnding = false;
     s_netHostLost = false;
     s_netWasAuthority = false;
@@ -1755,6 +1753,9 @@ void gameSceneEnterMp(uint32_t seed, int levelIndex) {
 }
 
 void gameSceneUpdate() {
+    // The floor's sprites and effects are loaded when it is first entered (no-ops otherwise)
+    Gfx::g_renderer.setFloorSprites(s_floor.levelIndex);
+    g_audio.setFloor(s_floor.levelIndex);
     s_frame++;
     const int DT_MS = frameDtMs();
     s_fxClockMs += (uint32_t)warpDt(DT_MS);

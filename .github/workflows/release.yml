@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Ensure archive tools are available
+      - name: Ensure archive tools and Python are available
         run: |
-          if ! command -v xz >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+          if ! command -v xz >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
             apt-get update
-            apt-get install -y --no-install-recommends xz-utils tar ca-certificates
+            apt-get install -y --no-install-recommends xz-utils tar ca-certificates python3
           fi
 
       - name: Unpack prebuilt Wiistero DS pack from wiistero/

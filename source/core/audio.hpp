@@ -62,7 +62,10 @@ class AudioSystem {
 public:
     void init(bool nitroReady);
     void update();
+    // Also picks the audio context: menu / credits tracks load the menu bank, everything else the in-game banks.
     void setMusicTrack(MusicTrack track);
+    // Loads the floor's effects (rain, wind, acid rain, boss laugh). Cheap when the floor is unchanged.
+    void setFloor(int levelIndex);
     void playSfx(SfxId sfx);
     void updateAmbient(bool rainActive, bool cicadaActive, bool acidRain = false);
     void setRainActive(bool active, bool acid = false);
@@ -74,11 +77,16 @@ public:
     void stopBossLaughLoop();
     void stopAllGameplayLoops();
     void applySettings();
-    // Online mode unloads all SFX samples and closes the BGM stream to free main RAM and ARM9/SD CPU for Wiistero.
-    // Returning to singleplayer reloads the sound effects and resumes normal audio behavior.
+    // Online mode swaps every bank for its "_lo" variant (IMA-ADPCM at a quarter of the sample rate) to leave RAM and CPU to Wiistero.
     void setOnlineMode(bool on);
     bool isOnlineMode() const { return onlineMode_; }
-    // Troubleshooting text for Settings > AUDIO (NitroFS result, argv[0], maxmod/effect/heap state)
+    // Frees every bank (the RAM they use is about to be taken over by the online code); the next reload() brings them back.
+    void unloadAll();
+    void reload();
+    // Around long blocking work (connecting), where the stream could not be refilled and would repeat its buffer
+    void suspendMusic();
+    void resumeMusic();
+    // Troubleshooting text for Settings > AUDIO (NitroFS result, argv[0], bank and heap state)
     void setDiagnostics(const char* nitro, const char* argv0);
     const char* diagLine(int i) const { return diag_[i]; }
 
@@ -88,9 +96,13 @@ private:
     bool nitroReady_ = false;
     bool streamOpen_ = false;
     bool onlineMode_ = false;
-    bool sfxLoaded_ = false;
+    uint8_t context_ = 0; // 0 none, 1 menu, 2 game
+    int floor_ = -1;
     uint32_t lastSfxFrame_[static_cast<int>(SfxId::COUNT)] = {};
     uint32_t frameCounter_ = 0;
+    void startMusic(MusicTrack track, bool resume);
+    void closeStream();
+    void updateDiagnostics();
 };
 
 extern AudioSystem g_audio;

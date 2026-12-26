@@ -2,6 +2,7 @@
 #include "scene_ui.hpp"
 #include "../core/input.hpp"
 #include "../core/audio.hpp"
+#include "../core/overlay.hpp"
 #include "../core/save.hpp"
 #include "../net/online_gate.hpp"
 #include "../game/achievements.hpp"
@@ -9,7 +10,6 @@
 #include "../gfx/font.hpp"
 #include "../gfx/renderer.hpp"
 #include "../gfx/asset_ids.hpp"
-#include "splash.h"
 #include <nds.h>
 #include <cstdio>
 #include <cstdlib>
@@ -229,7 +229,7 @@ namespace {
 
 constexpr int MENU_BTN_COUNT = 6;
 const char* const MENU_LABELS[MENU_BTN_COUNT] = { "PLAY SOLO", "CO-OP", "JOURNAL", "ACHIEVEMENTS", "LEADERBOARD", "SETTINGS" };
-constexpr const char* GAME_VERSION = "v1.11.6";
+constexpr const char* GAME_VERSION = "v1.11.7";
 
 constexpr int BTN_TX = 6, BTN_W = 20, BTN_TY0 = 3, BTN_STEP = 3;
 
@@ -248,7 +248,7 @@ int s_sparkIdx = 0;
 void dimSplashPalette() {
     // Phaser draws a 0.65 alpha black rectangle over the splash
     for (int i = 0; i < 16; i++) { // splash art uses palette entries 0..11 only; the rest of the palette belongs to the text layer
-        uint16_t c = splashPal[i];
+        uint16_t c = Gfx::g_renderer.splashPal()[i];
         int r = (c & 31) * 35 / 100, g = ((c >> 5) & 31) * 35 / 100, b = ((c >> 10) & 31) * 35 / 100;
         // The baked-in title lettering stays bright like Phaser's separate white title drawn above the dimmed art
         if ((c & 31) >= 29 && ((c >> 5) & 31) >= 29 && ((c >> 10) & 31) >= 29) { r = c & 31; g = (c >> 5) & 31; b = (c >> 10) & 31; }
@@ -278,6 +278,23 @@ void redrawMenuSub() {
     SceneUi::drawTextRight(true, 31, 23, GAME_VERSION, Gfx::COL_GRAY);
 }
 
+// The online code is only read from the card the first time CO-OP is opened
+void openCoop() {
+    if (!Overlay::loaded()) {
+        Gfx::clearText(true);
+        Gfx::g_renderer.clearSubUi();
+        Gfx::drawTextCentered(true, 11, "Loading online mode...", Gfx::COL_YELLOW);
+        swiWaitForVBlank();
+        if (!Overlay::load()) {
+            g_audio.reload();
+            redrawMenuSub();
+            Gfx::drawTextCentered(true, 22, "Could not load online mode", Gfx::COL_ROSE);
+            return;
+        }
+    }
+    g_scenes.start(SceneId::coop);
+}
+
 void activateMenu(int idx) {
     g_audio.playSfx(SfxId::pickup);
     switch (idx) {
@@ -286,7 +303,7 @@ void activateMenu(int idx) {
             s_diffFocus = 1;
             redrawMenuSub();
             break;
-        case 1: g_scenes.start(SceneId::coop); break;
+        case 1: openCoop(); break;
         case 2: g_scenes.start(SceneId::journal); break;
         case 3: g_scenes.start(SceneId::achievements); break;
         case 4: g_scenes.start(SceneId::leaderboard); break;

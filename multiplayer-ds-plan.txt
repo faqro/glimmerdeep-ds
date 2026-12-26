@@ -1,0 +1,42 @@
+Your direction is right, and nothing below changes existing messages: it's all optional extras that older builds ignore. One correction to my earlier explanation: only the full-floor sync (wsync) runs 4 times a second. Player state (pstate) and room state (rsync) run about 20 times a second. I haven't changed any code.
+
+What a Phaser host sends the DS today (2 players, same room). Sizes come from building the messages with the real floor generator; rates come from the send loop.
+
+Message	Size	Rate	Per second	Wasted on the DS
+wsync (whole floor)	13–16 KB	4	~60 KB	All 36 rooms, plus a player list it never reads
+rsync (room)	~2.4 KB	~20	~48 KB	Also arrives when you're in a different room
+pstate (each other player)	~1.2 KB	~20	~24 KB	Two-thirds is inventory, which the DS ignores
+The DS also parses every attack message and then discards it.
+
+Your ideas
+The DS identifies itself and asks for a lower rate: valid. Trystero can send to a chosen list of peers, and the DS can add a field to its lobby message, much like its existing noHost flag. It has to cover all three messages above, not only wsync. Every sender must be updated (Phaser and the console ports), and older ones will keep sending at full rate.
+Full floor once, then the current room and four neighbours: valid, but there's a better rule. Send your current room plus any room that changed since the last send. With only neighbours, you'd miss loot, crates, bosses and minimap changes further away. The DS already builds the floor from the seed, so a full snapshot is only needed on join, rejoin, floor change or a new host.
+Different rates for different parts: mostly valid. Player positions are already a separate message, and 4 per second is fine for them. 2 per second works for floor bookkeeping, but is too slow for enemies and projectiles: hits are judged against where the DS draws them.
+Interpolation: valid, as prediction rather than delay. The DS already smooths movement, but it ignores the enemy velocity that Phaser sends. Predict forward from that. Holding updates back to blend between them would add up to 500 ms of lag.
+Plan
+Step 1: DS and Wiistero only (works with today's hosts)
+
+Drop attack, other rooms' rsync, and all but one wsync per second.
+This needs a small Wiistero change, because it parses the JSON before the game sees it.
+It saves parsing time, but not radio or decryption work. Benchmark it first.
+Step 2: a "lite feed" that the DS opts into
+
+The DS advertises something like lite: {v: 1, rsyncMs: 200, pstateMs: 250, wsyncMs: 1000}. Senders limit these to safe ranges, so you can tune the DS later without updating them.
+
+Message	What a lite peer receives
+wsync	Current and changed rooms, about once a second; player list only when it changes
+rsync	Only when in the same room, about 5 per second, rounded numbers
+pstate	4–8 per second in the same room, about 1 elsewhere; no inventory or projectiles
+attack	Nothing
+Send important changes immediately: room changes, going down and HP changes must not wait for the next tick. Late room changes could leave two devices both running the same room's enemies.
+Instant room snapshot: when the DS enters a room, send that room straight away. Senders can tell from the DS's own pstate.
+Other devices: they receive the same messages at the same rates, just addressed to them by name. The relay fallback must do the same, or the DS will still get full copies.
+DS fixes needed: raise the 500 ms lifetime on synced projectiles so they don't flicker, and make smoothing depend on time rather than frame count.
+Keep the DS's own pstate complete: Phaser expects its inventory for reconnects.
+Step 3: only if still short of 24 fps
+
+Send lite messages in a compact binary format under new message names. The DS would skip JSON parsing altogether, but every sender needs an encoder.
+What to expect
+Step 2 should cut incoming data from about 130 KB/s to about 10 KB/s (an estimate from the sizes above).
+
+For frame rate, my earlier test went from about 12 to 28 fps just by slowing wsync to once every 2 seconds. It didn't include all of the host's traffic, though. So 24–30 fps looks plausible in quiet rooms, but I can't promise it in combat until it's benchmarked. Less traffic might also reduce the radio freeze seen in melonDS, but that's untested.

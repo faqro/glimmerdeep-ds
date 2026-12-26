@@ -9,6 +9,9 @@
 //   joinedAt sentinel and `noHost: true`.
 // - Strictly isolated: no Wiistero Client, Room, log handler, or Wi-Fi is initialized until entering online mode
 //   and calling joinGame(). Leaving online mode calls shutdown() and frees all Wiistero allocations.
+//
+// To keep up, the DS asks the others for the "lite" feed and not to be used as a relay unless needed (lite_feed.hpp),
+// and drops what it cannot use from older peers before it is parsed.
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -17,6 +20,7 @@
 #include <string>
 #include <vector>
 #include "online_gate.hpp"
+#include "lite_feed.hpp"
 #include "wiistero/wiistero.hpp"
 
 namespace Net {
@@ -42,6 +46,7 @@ struct LobbyPlayer {
     bool isHost = false;
     bool noHost = false;
     int64_t joinedAt = 0;
+    Lite::Caps caps;
 };
 
 // Skins (PLAYER_PALETTES in data/palettes.ts)
@@ -105,6 +110,10 @@ public:
     void broadcastInteract(const Json& ev);
     void broadcastChat(const std::string& text);
 
+    // ---- low-bandwidth mode ----
+    void requestFullSync();          // ask the host to send the whole floor again (entering the game scene)
+    void setView(int gx, int gy) { viewGx_ = gx; viewGy_ = gy; } // room on screen: other rooms' updates are dropped
+
     // ---- events ----
     std::function<void()> onLobbyUpdate;
     std::function<void(uint32_t seed, int levelIndex, const Json* restorePlayer)> onGameStart;
@@ -148,6 +157,17 @@ private:
     int64_t nextHeartbeatMs_ = 0;
     std::vector<std::string> logLines_;
 
+    Lite::Sender lite_;   // paces what other lite peers (another DS) get from us
+    int64_t syncEpoch_ = 0;
+    int viewGx_ = -1, viewGy_ = -1, viewLevel_ = -1;
+    int64_t wsyncTakenAt_ = 0, rsyncTakenAt_ = 0;
+    std::map<std::string, int64_t> pstateTakenAt_;
+    bool wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len);
+    Lite::Caps localCaps() const;
+    std::map<std::string, Lite::Caps> peerCaps() const;
+    void announceLinks();
+    void sendFeed(int ch, const Json& data);
+
     wiistero::WiisteroConfig makeConfig(Backend b) const;
     void connectRoomAnyBackend(const std::string& code);
     void connectRoom(const std::string& code);
@@ -157,7 +177,8 @@ private:
     Json lobbyJson(const LobbyPlayer& p) const;
     static LobbyPlayer lobbyFrom(const Json& j, const std::string& peerId);
     void sendChannel(int ch, const Json& data, const std::string& target, bool alwaysRelayBroadcast);
-    void sendRelay(int ch, const Json& data, const std::string& to, const std::string& from, const std::string& excludePeer);
+    void sendRelay(int ch, const Json& data, const std::string& to, const std::string& from, const std::string& excludePeer,
+                   bool directCopy = false);
     void sendRelayPeerLeft(const std::string& leftId, const std::string& excludePeer);
     bool markSeenRelay(const std::string& id);
     void dispatch(int ch, const Json& data, const std::string& fromPeer);

@@ -1,5 +1,6 @@
 // Bakes Nyarlathotep's procedural body (Phaser GameScene.updateNyarlathotepBoss steps 2-5: gaunt arms, torso, cloak, head, horns, shoulder
-// eyes) and the small tentacle / arm blobs into 8bpp sprite data for the DS renderer. Writes source/gfx/nyar_art.hpp.
+// eyes) and the small tentacle / arm blobs into 8bpp sprite data for the DS renderer. Writes source/gfx/nyar_art.hpp and
+// nitrofs/gfx/nyar_body.bin (the body frames are only loaded into RAM on floor 7).
 //
 //   node tools/export_nyar_art.mjs [--preview out.png]
 //
@@ -271,10 +272,8 @@ inline constexpr uint16_t PAL[PAL_COUNT] = { ${PALETTE.map(rgb15).join(', ')} };
 inline constexpr int8_t HEAD_DX[FRAMES] = { ${head.map((h) => h[0]).join(', ')} };
 inline constexpr int8_t HEAD_DY[FRAMES] = { ${head.map((h) => h[1]).join(', ')} };
 
-// FRAMES x 4 quadrants (TL, TR, BL, BR) x 32x32 px, 1024 bytes each
-inline constexpr uint8_t BODY[FRAMES * 4 * 1024] = {
-${bytes(flat(frames.flat()))}
-};
+// nitro:/gfx/nyar_body.bin: FRAMES x 4 quadrants (TL, TR, BL, BR) x 32x32 px, 1024 bytes each
+inline constexpr int BODY_SIZE = FRAMES * 4 * 1024;
 
 // 4 blobs x 16x16 px, 256 bytes each: A, B, C, D
 inline constexpr uint8_t BLOB[4 * 256] = {
@@ -284,6 +283,9 @@ ${bytes(flat(blobs))}
 } // namespace Gfx::NyarArt
 `;
 fs.writeFileSync(OUT, header);
+const bodyOut = path.join(ROOT, 'nitrofs', 'gfx', 'nyar_body.bin');
+fs.mkdirSync(path.dirname(bodyOut), { recursive: true });
+fs.writeFileSync(bodyOut, flat(frames.flat()));
 console.log(`Wrote ${path.relative(ROOT, OUT)} (${frames.length} frames, ${PALETTE.length} colours)`);
 
 // ---- optional preview PNG ----

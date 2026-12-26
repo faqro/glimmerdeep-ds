@@ -112,7 +112,7 @@ bool textInput(const char* title, const char* initial, int maxLen, char* out, si
                     ch = keyChar(page, r, c);
                 }
                 char lbl[4];
-                if (ch == ' ') std::snprintf(lbl, sizeof(lbl), "_");
+                if (ch == ' ') std::snprintf(lbl, sizeof(lbl), "SP");
                 else { lbl[0] = ch; lbl[1] = '\0'; }
                 bool sel = (curR == r && curC == c);
                 drawKeyBox(startX + c * keyW, startY + r * 2, keyW, lbl, sel);

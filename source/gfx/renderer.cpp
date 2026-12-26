@@ -1,11 +1,10 @@
 #include "renderer.hpp"
 #include "font.hpp"
 #include "asset_ids.hpp"
-#include "splash.h"
-#include "sprites_all.h"
-#include "sprites_bosses.h"
 #include "nyar_art.hpp"
+#include "../data/enemies.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #define oamSet oamSetFast // renderer.hpp: three attribute stores instead of libnds' per-bitfield read-modify-writes
@@ -13,6 +12,89 @@
 namespace Gfx {
 
 Renderer g_renderer;
+
+namespace {
+
+constexpr int ENEMY_END = Assets::ENEMY_BASE + Assets::ENEMY_COUNT * 2;
+static_assert(Assets::ENEMY_COUNT <= 64);
+
+// VRAM ignores byte writes, so file data goes through a buffer and is stored as halfwords
+bool readToVram(FILE* f, void* dst, size_t n) {
+    static uint16_t buf[512];
+    uint16_t* out = (uint16_t*)dst;
+    while (n) {
+        const size_t chunk = n < sizeof(buf) ? n : sizeof(buf);
+        if (std::fread(buf, 1, chunk, f) != chunk) return false;
+        for (size_t i = 0; i < chunk / 2; i++) *out++ = buf[i];
+        n -= chunk;
+    }
+    return true;
+}
+
+// Loads a whole NitroFS file (at most maxBytes) into VRAM
+void loadFileToVram(const char* path, void* dst, size_t maxBytes) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return;
+    std::fseek(f, 0, SEEK_END);
+    const long size = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (size > 0) readToVram(f, dst, std::min(maxBytes, (size_t)size) & ~size_t(1));
+    std::fclose(f);
+}
+
+} // namespace
+
+void Renderer::loadSpriteSheets() {
+    if (FILE* f = std::fopen("nitro:/gfx/sprites.pal", "rb")) {
+        if (std::fread(spritePal_, 2, 256, f) != 256) std::memset(spritePal_, 0, sizeof(spritePal_));
+        std::fclose(f);
+    }
+    // common.bin holds every cell except the enemies, which are loaded per floor from enemies.bin
+    if (FILE* f = std::fopen("nitro:/gfx/common.bin", "rb")) {
+        for (uint16_t* vram : {vramAll_, subVramAll_}) {
+            std::fseek(f, 0, SEEK_SET);
+            readToVram(f, vram, Assets::ENEMY_BASE * 256);
+            readToVram(f, vram + ENEMY_END * 128, (Assets::ATLAS_CELLS - ENEMY_END) * 256);
+        }
+        std::fclose(f);
+    }
+    loadFileToVram("nitro:/gfx/bosses.bin", vramBosses_, Assets::BOSS_COUNT * 2 * 1024);
+}
+
+void Renderer::ensureEnemy(int cell, bool sub) {
+    const unsigned i = (unsigned)(cell - Assets::ENEMY_BASE) >> 1;
+    if (i >= (unsigned)Assets::ENEMY_COUNT || ((enemyLoaded_[sub] >> i) & 1)) return;
+    if (!enemyFile_) enemyFile_ = std::fopen("nitro:/gfx/enemies.bin", "rb"); // kept open: reopening stalls a frame
+    if (!enemyFile_) return;
+    uint16_t* dst = (sub ? subVramAll_ : vramAll_) + (Assets::ENEMY_BASE + i * 2) * 128;
+    if (std::fseek(enemyFile_, (long)i * 512, SEEK_SET) == 0 && readToVram(enemyFile_, dst, 512)) enemyLoaded_[sub] |= 1ull << i;
+}
+
+void Renderer::setFloorSprites(int levelIndex) {
+    const int lvl = std::max(0, std::min(levelIndex, 6));
+    if (lvl == spriteFloor_) return;
+    spriteFloor_ = lvl;
+    const Data::BiomeDef& b = Data::BIOMES[lvl];
+    auto load = [&](const char* id) {
+        if (const auto* d = Data::findEnemy(id)) ensureEnemy(Assets::findEnemySprite(d->spriteKey), false);
+    };
+    for (int i = 0; i < b.enemyPoolCount; i++) load(b.enemyPool[i]);
+    for (int i = 0; i < b.elitePoolCount; i++) load(b.elitePool[i]);
+    ensureEnemy(Assets::findEnemySprite("ally_skeleton"), false);
+
+    if (lvl == 6 && !nyarBody_) {
+        nyarBody_ = (uint8_t*)std::malloc(NyarArt::BODY_SIZE);
+        FILE* f = nyarBody_ ? std::fopen("nitro:/gfx/nyar_body.bin", "rb") : nullptr;
+        if (!f || std::fread(nyarBody_, 1, NyarArt::BODY_SIZE, f) != (size_t)NyarArt::BODY_SIZE) {
+            std::free(nyarBody_);
+            nyarBody_ = nullptr;
+        }
+        if (f) std::fclose(f);
+    } else if (lvl != 6 && nyarBody_) {
+        std::free(nyarBody_);
+        nyarBody_ = nullptr;
+    }
+}
 
 // Helper to write a solid 8x8 4bpp tile (16 halfwords = 32 bytes) using 16-bit VRAM writes!
 // (Nintendo DS VRAM ignores 8-bit byte writes.)
@@ -270,27 +352,30 @@ void Renderer::init() {
     buildProceduralRoomTiles(bgGetGfxPtr(subUiBg_), BG_PALETTE_SUB);
 
     // Load splash tiles (for title screen)
-    dmaCopy(splashTiles, bgGetGfxPtr(topSplashBg_), splashTilesLen);
-    dmaCopy(splashMap, bgGetMapPtr(topSplashBg_), splashMapLen);
+    loadFileToVram("nitro:/gfx/splash.img.bin", bgGetGfxPtr(topSplashBg_), 0x10000);
+    loadFileToVram("nitro:/gfx/splash.map.bin", bgGetMapPtr(topSplashBg_), 0x800);
+    if (FILE* f = std::fopen("nitro:/gfx/splash.pal.bin", "rb")) {
+        if (std::fread(splashPal_, 2, 16, f) != 16) std::memset(splashPal_, 0, sizeof(splashPal_));
+        std::fclose(f);
+    }
 
-    // Init OAM (extended 256-color sprite palettes on Main for solid-white hit flash + 1D bitmap bosses)
-    oamInit(&oamMain, SpriteMapping_Bmp_1D_128, true);
+    // Init OAM (extended 256-color sprite palettes on Main for solid-white hit flash)
+    oamInit(&oamMain, SpriteMapping_1D_128, true);
     oamInit(&oamSub, SpriteMapping_1D_128, false);
     oamEnable(&oamMain);
     oamEnable(&oamSub);
-    REG_DISPCNT |= DISPLAY_SPR_1D_BMP_SIZE_128;
 
-    // Main Sprite VRAM: sprites_all (56 KB) at 0x0000, sprites_bosses (28 KB) at 0xF000
+    // Main Sprite VRAM: sprites_all cells from 0x0000, boss frames (8bpp, 14 KB) at 0xF000. Sub VRAM: sprites_all.
     vramAll_    = (uint16_t*)((uint8_t*)SPRITE_GFX + 0x0000);
     vramBosses_ = (uint16_t*)((uint8_t*)SPRITE_GFX + 0xF000);
-    dmaCopy(sprites_allTiles, vramAll_, sprites_allTilesLen);
-    dmaCopy(sprites_bossesBitmap, vramBosses_, sprites_bossesBitmapLen);
+    subVramAll_ = (uint16_t*)((uint8_t*)SPRITE_GFX_SUB + 0x0000);
+    loadSpriteSheets();
     initSpriteVram();
 
     // VRAM_F holds Main Extended Sprite Palettes:
     // slot 0 = normal sprites, slot 1 = solid white flash, slot 2 = subtle weather (rain/acid/wind)
     vramSetBankF(VRAM_F_LCD);
-    dmaCopy(sprites_allPal, VRAM_F_EXT_SPR_PALETTE[0], sprites_allPalLen);
+    for (int i = 0; i < 256; i++) VRAM_F_EXT_SPR_PALETTE[0][i] = spritePal_[i];
     VRAM_F_EXT_SPR_PALETTE[1][0] = 0;
     for (int i = 1; i < 256; i++) VRAM_F_EXT_SPR_PALETTE[1][i] = RGB15(31, 31, 31);
     VRAM_F_EXT_SPR_PALETTE[2][0] = 0;
@@ -327,7 +412,7 @@ void Renderer::init() {
     VRAM_F_EXT_SPR_PALETTE[5][0] = 0;
     VRAM_F_EXT_SPR_PALETTE[6][0] = 0;
     for (int i = 1; i < 256; i++) {
-        uint16_t c = sprites_allPal[i];
+        uint16_t c = spritePal_[i];
         int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
         int nr = 31;
         int ng = std::min(31, (g + r) / 2 + 4);
@@ -351,7 +436,7 @@ void Renderer::init() {
         for (int t = 0; t < 4; t++) {
             VRAM_F_EXT_SPR_PALETTE[12 + t][0] = 0;
             for (int i = 1; i < 256; i++) {
-                uint16_t c = sprites_allPal[i];
+                uint16_t c = spritePal_[i];
                 int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
                 VRAM_F_EXT_SPR_PALETTE[12 + t][i] = RGB15((r * kRuneTint[t][0]) / 31, (g * kRuneTint[t][1]) / 31, (b * kRuneTint[t][2]) / 31);
             }
@@ -633,10 +718,7 @@ void Renderer::init() {
         }
     }
 
-    // Sub Sprite VRAM: sprites_all for Bottom Screen inventory & shop
-    subVramAll_ = (uint16_t*)((uint8_t*)SPRITE_GFX_SUB + 0x0000);
-    dmaCopy(sprites_allTiles, subVramAll_, sprites_allTilesLen);
-    dmaCopy(sprites_allPal, SPRITE_PALETTE_SUB, sprites_allPalLen);
+    for (int i = 0; i < 256; i++) SPRITE_PALETTE_SUB[i] = spritePal_[i];
 }
 
 void Renderer::setSplashMode(bool enabled) {
@@ -646,7 +728,7 @@ void Renderer::setSplashMode(bool enabled) {
         bgHide(topWallBg_);
         bgShow(topTextBg_);
         bgSetPriority(topTextBg_, 1); // sprites (priority 1) draw over the menu card tiles
-        dmaCopy(splashPal, BG_PALETTE, 32); // the splash art only uses palette entries 0..11; text rows 1.. stay intact
+        for (int i = 0; i < 16; i++) BG_PALETTE[i] = splashPal_[i]; // the splash art only uses entries 0..11; text rows 1.. stay intact
     } else {
         bgSetPriority(topTextBg_, 0);
         bgHide(topSplashBg_);
@@ -1034,6 +1116,7 @@ void Renderer::drawTopSlashCircle(int x, int y, int scale256, uint8_t pal, bool 
 
 void Renderer::drawSubItemIcon(int x, int y, int itemIconIdx) {
     if (oamSubIdx_ >= 128) return;
+    ensureEnemy(itemIconIdx, true); // the journal shows enemies; other cells are ignored
     oamSet(&oamSub, oamSubIdx_++, x, y, 1, 0,
            SpriteSize_16x16, SpriteColorFormat_256Color,
            offset256(subVramAll_, itemIconIdx, 256), -1, false, false, false, false, false);

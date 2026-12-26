@@ -1,6 +1,7 @@
 #pragma once
 #include <nds.h>
 #include <cstdint>
+#include <cstdio>
 #include "../data/biomes.hpp"
 
 namespace Gfx {
@@ -59,8 +60,11 @@ enum RoomTile : uint16_t {
 
 class Renderer {
 public:
-    void init();
+    void init(); // loads the sprite sheets and splash art from NitroFS
     void setSplashMode(bool enabled);
+    const uint16_t* splashPal() const { return splashPal_; }
+    // Loads the floor's enemy sprites into VRAM (and Nyarlathotep's body into RAM on floor 7). Cheap when the floor is unchanged.
+    void setFloorSprites(int levelIndex);
     void applyBiomePalette(const Data::BiomeDef& biome);
     void setBossGateColors(); // call after applyBiomePalette for rooms containing RT_BOSS_GATE tiles
     void setAnvilDoorColors(); // call after applyBiomePalette for rooms containing RT_ANVIL_DOOR tiles
@@ -120,9 +124,9 @@ public:
     void setPlayerTintRgb(uint32_t rgb24) { playerTintRgb_ = rgb24; } // used by drawTopPlayer (0 = none)
     // Enemy/skeleton sprite with Phaser-style scale (256 = 1x, max ~512), tint and white FILL hit flash.
     void drawTopEnemyFx(int x, int y, int spriteIdx, int frame, bool flipX, uint32_t tintRgb24, int scale256, bool hitFlashFill = false);
-    // Boss (Bmp 32x32): white FILL flash, multiplicative tint, scale (256 = 1x, up to 512 = 2x / 64px).
+    // Boss (32x32 8bpp): white FILL flash, multiplicative tint, scale (256 = 1x, up to 512 = 2x / 64px).
     // cropRows (< 32) keeps only the top rows of the sprite, alpha16 (< 16) ordered-dithers it away (the OBJ layer has no per-sprite alpha),
-    // scaleY256 (0 = same as scale256) allows a non-uniform scale. Used by the boss entrances; each combination is cached in the flash scratch frame.
+    // scaleY256 (0 = same as scale256) allows a non-uniform scale. Used by the boss entrances; each shape is cached in a scratch frame.
     void drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX, bool hitFlashFill = false, uint32_t tintRgb24 = 0, int scale256 = 256,
                        int cropRows = 32, int alpha16 = 16, int scaleY256 = 0);
     // Soft glow (Phaser glow_soft 64px at scale s -> scale256 = 512*s... clamps at ~1.0 of 64px). Blended 50% by default.
@@ -189,6 +193,16 @@ private:
     uint16_t* subVramAll_ = nullptr;
     uint16_t lastPlayerTint_ = 0;
 
+    // Assets loaded from NitroFS
+    uint16_t spritePal_[256] = {};
+    uint16_t splashPal_[16] = {};
+    FILE* enemyFile_ = nullptr;
+    uint64_t enemyLoaded_[2] = {0, 0}; // bit per enemy: cells present in main [0] / sub [1] sprite VRAM
+    int spriteFloor_ = -1;
+    uint8_t* nyarBody_ = nullptr;
+    void loadSpriteSheets();
+    void ensureEnemy(int cell, bool sub);
+
     // Sprite fidelity state (renderer_sprites.cpp)
     uint32_t tintRgb_ = 0;
     uint32_t playerTintRgb_ = 0;
@@ -198,14 +212,13 @@ private:
     uint16_t tintPal_[5][256];
     uint32_t frameNo_ = 0;
     int camX_ = 0, camY_ = 0;
-    uint32_t bossFlashKey_[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};
-    uint32_t bossFlashShape_[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}; // crop rows / dither alpha of the cached flash frame
+    uint32_t bossShapeKey_[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}; // cell, crop rows and dither alpha of the cached scratch frame
     int32_t oamKey_[128];
     int16_t rotAng_[32], rotIx_[32], rotIy_[32];
     uint32_t rotValidMask_ = 0;
     void sortOamByDepth();
     int envDepth(int cell, int screenY) const;
-    uint16_t* vramBossFlash_ = nullptr;
+    uint16_t* vramBossShape_ = nullptr;
     uint16_t* vramBig_ = nullptr;
     static constexpr int PART_SLOTS = 12;
     uint16_t* vramPart_ = nullptr;

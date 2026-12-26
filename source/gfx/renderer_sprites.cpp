@@ -2,8 +2,6 @@
 // affine transforms, Phaser-style origins, exact multiplicative tints (ext palette slots 7..11) and wall y-sorting.
 #include "renderer.hpp"
 #include "asset_ids.hpp"
-#include "sprites_all.h"
-#include "sprites_bosses.h"
 #include "nyar_art.hpp"
 #include "spawn_platform.hpp"
 #include "deco_art.hpp"
@@ -20,7 +18,7 @@ namespace Gfx {
 namespace {
 constexpr int TINT_FIRST = 7;
 constexpr int TINT_SLOTS = 5;
-constexpr uint32_t BOSS_FLASH_OFF = 0x1C000; // 2 white boss frames (2 x 2048 B)
+constexpr uint32_t BOSS_SHAPE_OFF = 0x1C000; // 2 cropped / dithered boss frames (2 x 1024 B)
 // Nyarlathotep's baked body is 6 frames x 4 quadrants x 1024 B, too big to keep resident: the procedural cells (352..423, 0x16000..0x1A800)
 // and the other regions below leave no room. Two 4 KB slots hold the current and previous frame; they alternate by frame parity.
 constexpr uint32_t NYAR_SLOT_OFF[2] = { 0x1A800, (uint32_t)Assets::BIG_BASE * 256 }; // free tail of the procedural cells; the 16 atlas BIG cells (dead once recomposed into BIG_OFF)
@@ -54,9 +52,9 @@ void loadNyar(uint16_t* dst, const uint8_t* src, int n) {
 } // namespace
 
 void Renderer::initSpriteVram() {
-    vramBossFlash_ = (uint16_t*)((uint8_t*)SPRITE_GFX + BOSS_FLASH_OFF);
+    vramBossShape_ = (uint16_t*)((uint8_t*)SPRITE_GFX + BOSS_SHAPE_OFF);
     vramBig_ = (uint16_t*)((uint8_t*)SPRITE_GFX + BIG_OFF);
-    bossFlashKey_[0] = bossFlashKey_[1] = -1;
+    bossShapeKey_[0] = bossShapeKey_[1] = 0xFFFFFFFFu;
     // 32x32 OAM sprites read 4 tiles per row; the atlas stores four 16x16 cells (TL, TR, BL, BR) per big sprite.
     for (int i = 0; i < Assets::BIG_COUNT; i++) {
         const uint16_t* q[4];
@@ -122,7 +120,7 @@ void Renderer::initSpriteVram() {
     // Hazard crust rim cells: 1px edge lines drawn in the palette's pure white so the tint cache can colour them
     int white = 1;
     for (int i = 1; i < 256; i++) {
-        if ((sprites_allPal[i] & 0x7FFF) == 0x7FFF) { white = i; break; }
+        if ((spritePal_[i] & 0x7FFF) == 0x7FFF) { white = i; break; }
     }
     for (int mask = 1; mask < 16; mask++) {
         uint16_t* cell = vramAll_ + (RIM_CELL_BASE + mask - 1) * 128;
@@ -184,7 +182,7 @@ ITCM_CODE int Renderer::tintSlot(uint32_t rgb24) {
         for (int i = 4; i < 256; i++) tintPal_[best][i] = 0;
     } else {
         for (int i = 1; i < 256; i++) {
-            uint16_t c = sprites_allPal[i];
+            uint16_t c = spritePal_[i];
             uint32_t r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
             tintPal_[best][i] = (uint16_t)RGB15((r * tr + 127) / 255, (g * tg + 127) / 255, (b * tb + 127) / 255);
         }
@@ -473,6 +471,7 @@ ITCM_CODE void Renderer::drawTopEnemyFx(int x, int y, int spriteIdx, int frame, 
     fx.scaleX = fx.scaleY = scale256;
     fx.depth = 9000;
     uint8_t pal = hitFlashFill ? 1 : (uint8_t)tintSlot(tintRgb24);
+    ensureEnemy(spriteIdx, false); // summons and journal entries outside the floor's pool
     emit(x, y, SH16, vramAll_ + (spriteIdx + (frame & 1)) * 128, fx, pal, 1);
 }
 
@@ -488,29 +487,30 @@ void Renderer::drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX,
     alpha16 = std::min(alpha16, 16);
     const bool shaped = cropRows < 32 || alpha16 < 16;
     int cell = spriteIdx + (frame & 1);
-    uint16_t* gfx = vramBosses_ + cell * 1024;
-    if (hitFlashFill || tintRgb24 || shaped) {
-        // Bitmap sprites have no palette: build the white/tinted/cropped/dithered 15-bit copy in a 2-frame scratch area
+    const uint16_t* gfx = vramBosses_ + cell * 512;
+    if (shaped) {
+        // Crop / dither by clearing pixels in a copy (2-frame scratch area); flash and tint are palette slots
         static constexpr uint8_t kBayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-        int slot = frame & 1;
-        uint32_t key = (uint32_t)cell | (hitFlashFill ? 0x80000000u : (tintRgb24 << 5));
-        const uint32_t shape = (uint32_t)cropRows | ((uint32_t)alpha16 << 6);
-        if (bossFlashKey_[slot] != key || bossFlashShape_[slot] != shape) {
-            uint16_t* dst = vramBossFlash_ + slot * 1024;
-            uint32_t tr = (tintRgb24 >> 16) & 255, tg = (tintRgb24 >> 8) & 255, tb = tintRgb24 & 255;
-            for (int i = 0; i < 1024; i++) {
-                uint16_t c = gfx[i];
-                const int row = i >> 5; // one halfword per pixel, 32 per row
-                if (!(c & 0x8000) || row >= cropRows || (alpha16 < 16 && kBayer4[((row & 3) << 2) | (i & 3)] >= alpha16)) { dst[i] = 0; continue; }
-                if (hitFlashFill) { dst[i] = 0xFFFF; continue; }
-                if (!tintRgb24) { dst[i] = c; continue; }
-                dst[i] = (uint16_t)(0x8000 | (((c & 31) * tr + 127) / 255) | ((((c >> 5) & 31) * tg + 127) / 255 << 5) | ((((c >> 10) & 31) * tb + 127) / 255 << 10));
+        const int slot = frame & 1;
+        const uint32_t key = (uint32_t)cell | ((uint32_t)cropRows << 8) | ((uint32_t)alpha16 << 16);
+        uint16_t* dst = vramBossShape_ + slot * 512;
+        if (bossShapeKey_[slot] != key) {
+            for (int i = 0; i < 512; i++) {
+                const int b = i * 2;                                     // byte offset: 16 tiles of 64 bytes, row-major
+                const int row = ((b >> 8) << 3) + ((b >> 3) & 7);
+                const int col = (((b >> 6) & 3) << 3) + (b & 7);         // even; the halfword's high byte is col + 1
+                uint16_t v = row < cropRows ? gfx[i] : 0;
+                if (alpha16 < 16) {
+                    if (kBayer4[((row & 3) << 2) | (col & 3)] >= alpha16) v &= 0xFF00;
+                    if (kBayer4[((row & 3) << 2) | ((col + 1) & 3)] >= alpha16) v &= 0x00FF;
+                }
+                dst[i] = v;
             }
-            bossFlashKey_[slot] = key;
-            bossFlashShape_[slot] = shape;
+            bossShapeKey_[slot] = key;
         }
-        gfx = vramBossFlash_ + slot * 1024;
+        gfx = dst;
     }
+    const uint8_t pal = hitFlashFill ? 1 : (uint8_t)tintSlot(tintRgb24);
     const int scaleY = scaleY256 ? scaleY256 : scale256;
     const bool affine = scale256 != 256 || scaleY != 256;
     const int reach = affine ? 64 : 32;
@@ -521,21 +521,21 @@ void Renderer::drawTopBossFx(int x, int y, int spriteIdx, int frame, bool flipX,
         int invX = clampi((256 * 256) / std::max(scale256, 1), 128, 4096);
         int invY = clampi((256 * 256) / std::max(scaleY, 1), 128, 4096);
         oamRotateScale(&oamMain, id, 0, flipX ? -invX : invX, invY);
-        oamSet(&oamMain, idx, x - 32, y - 32, 1, 15, SpriteSize_32x32, SpriteColorFormat_Bmp, gfx, id, true, false, false, false, false);
+        oamSet(&oamMain, idx, x - 32, y - 32, 1, pal, SpriteSize_32x32, SpriteColorFormat_256Color, gfx, id, true, false, false, false, false);
     } else {
-        oamSet(&oamMain, idx, x - 16, y - 16, 1, 15, SpriteSize_32x32, SpriteColorFormat_Bmp, gfx, -1, false, false, flipX, false, false);
+        oamSet(&oamMain, idx, x - 16, y - 16, 1, pal, SpriteSize_32x32, SpriteColorFormat_256Color, gfx, -1, false, false, flipX, false, false);
     }
     oamKey_[idx] = 9000;
     oamTopIdx_++;
 }
 
 void Renderer::drawTopNyarBody(int x, int y, int frame, bool hitFlash) {
-    if (oamTopIdx_ > 124) return;
+    if (oamTopIdx_ > 124 || !nyarBody_) return;
     // Each frame is 4 quadrants of 1024 B (512 halfwords); a quadrant covers 64x64 world px at 2x, centred 32 px from the boss centre
     const int f = frame % NyarArt::FRAMES;
     const int slot = f & 1;
     if (nyarBodyFrame_[slot] != f) {
-        loadNyar(vramNyarBody_[slot], NyarArt::BODY + f * 4096, 4096);
+        loadNyar(vramNyarBody_[slot], nyarBody_ + f * 4096, 4096);
         if (slot == 1) merchantBaked_ = -1;
         nyarBodyFrame_[slot] = f;
     }

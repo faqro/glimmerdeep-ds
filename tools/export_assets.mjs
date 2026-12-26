@@ -8,8 +8,11 @@ import { stripTypeScriptTypes } from 'node:module';
 const SRC_ROOT = 'C:/Users/faraa/OneDrive/Desktop/glimmerdeep/src';
 const OUT_ROOT = 'C:/Users/faraa/OneDrive/Desktop/glimmerdeep-ds';
 const GFX_DIR = path.join(OUT_ROOT, 'gfx');
+// Splash and sprite sheets are converted to on-demand NitroFS files by tools/build_assets.py instead of being linked in
+const SHEET_DIR = path.join(OUT_ROOT, 'gfx_nitro');
 
 fs.mkdirSync(GFX_DIR, { recursive: true });
+fs.mkdirSync(SHEET_DIR, { recursive: true });
 
 // ---- Minimal RGBA Canvas + PNG Encoder (zero external dependencies) ----
 function parseColor(c) {
@@ -283,7 +286,7 @@ function exportFont() {
 // ---- 2. Export Splash Screen (256x192) with Phaser-style outlined "GLIMMERDEEP" title ----
 function exportSplash() {
   const srcSplash = path.join(SRC_ROOT, 'assets/splash.png');
-  const dstSplash = path.join(GFX_DIR, 'splash.png');
+  const dstSplash = path.join(SHEET_DIR, 'splash.png');
   const rawRgba = execFileSync('ffmpeg', [
     '-y', '-loglevel', 'error', '-i', srcSplash,
     '-vf', 'scale=256:192:flags=neighbor',
@@ -336,7 +339,6 @@ function exportSplash() {
   }
 
   fs.writeFileSync(dstSplash, encodePNG(canvas));
-  fs.writeFileSync(path.join(GFX_DIR, 'splash.grit'), '-gt -gB8 -mRtf -mLs -p\n');
   console.log('Exported splash.png (256x192) with GLIMMERDEEP title');
 }
 
@@ -465,7 +467,7 @@ async function exportSprites() {
 
   // Packs entries into a 16x16-cell atlas. Each entry occupies 1 cell (16x16), 2 cells (tall 16x32: top, bottom)
   // or 4 cells (big 32x32: TL, TR, BL, BR). Sources are centred in their box so Phaser's 0.5 origin is preserved.
-  function packAtlas(name, cols, entries, gritFlags) {
+  function packAtlas(name, cols, entries) {
     const cellsOf = (e) => (e.box === 'tall' ? 2 : e.box === 'big' ? 4 : 1);
     const total = entries.reduce((n, e) => n + cellsOf(e), 0);
     const rows = Math.max(1, Math.ceil(total / cols));
@@ -510,8 +512,7 @@ async function exportSprites() {
       }
       next += cellsOf(entry);
     }
-    fs.writeFileSync(path.join(GFX_DIR, `${name}.png`), encodePNG(atlas));
-    fs.writeFileSync(path.join(GFX_DIR, `${name}.grit`), gritFlags + '\n');
+    fs.writeFileSync(path.join(SHEET_DIR, `${name}.png`), encodePNG(atlas));
     const uniq = new Set();
     for (let i = 0; i < atlas.data.length; i += 4) {
       if (atlas.data[i + 3]) uniq.add((atlas.data[i] << 16) | (atlas.data[i + 1] << 8) | atlas.data[i + 2] | (atlas.data[i + 3] << 24));
@@ -602,11 +603,11 @@ async function exportSprites() {
     all16Entries.push({ key: k, id: k });
   }
 
-  const totalCells = packAtlas('sprites_all', 16, all16Entries, '-gt -gB8 -gT000000 -Mw2 -Mh2 -p');
+  const totalCells = packAtlas('sprites_all', 16, all16Entries);
   if (totalCells > 240) throw new Error(`sprites_all uses ${totalCells} cells (>240): would collide with the boss VRAM region`);
   if (hudBase + uiKeys.length !== totalCells) throw new Error('atlas cell accounting mismatch');
 
-  // Bosses atlas (all boss_*, 2 frames each -> packed vertically 1xN into 32x32 cells so -gb -gB16 is contiguous)
+  // Bosses atlas (all boss_*, 2 frames each -> packed vertically 1xN into 32x32 cells)
   const bossKeys = [...textures.keys()].filter((k) => k.startsWith('boss_')).sort();
   const bossAtlas = new MockCanvas(32, bossKeys.length * 2 * 32);
   bossKeys.forEach((k, bi) => {
@@ -621,8 +622,7 @@ async function exportSprites() {
       }
     }
   });
-  fs.writeFileSync(path.join(GFX_DIR, 'sprites_bosses.png'), encodePNG(bossAtlas));
-  fs.writeFileSync(path.join(GFX_DIR, 'sprites_bosses.grit'), '-gb -gB16 -gT000000\n');
+  fs.writeFileSync(path.join(SHEET_DIR, 'sprites_bosses.png'), encodePNG(bossAtlas));
   console.log(`Packed sprites_bosses.png (32x${bossAtlas.height}, ${bossKeys.length * 2} frames)`);
 
   // Generate C++ header with sprite indices

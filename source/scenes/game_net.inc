@@ -1,14 +1,15 @@
 // Co-op multiplayer of the DS game scene (included by game_scene.cpp).
 //
-// Wire-compatible with the Phaser version (GameScene.ts / MultiplayerSystem.ts) and the 3DS port through Wiistero:
-//   pstate  every 120 ms    the local player (throttled for 67 MHz ARM9)
-//   rsync   every 180 ms    room authority state (DS only runs AI if no non-DS peer is alive in the room)
+// Wire-compatible with the Phaser version (GameScene.ts / MultiplayerSystem.ts) and the console ports through Wiistero:
+//   pstate  every 180 ms    the local player
+//   rsync   every 200 ms    room authority state (DS only runs AI if no non-DS peer is alive in the room)
 //   wsync   (host -> DS)    floor state; different levelIndex switches floors
 //   attack / interact       discrete events (drop, pickup, crate, buy, spike, block, pillar, anvil, enemy_hit, revive, game_over)
+// The DS asks for the lite feed (net/lite_feed.hpp): no attacks, rooms it is not in at most 1/s and only when changed.
 //
 // DS-specific memory & performance optimizations:
 // - Loot UIDs live in an online-only side map keyed by (gx, gy, slot), saving ~110 KB of static BSS vs putting char uid[24] in LootSpawn.
-// - Throttled send rates (120 ms pstate / 180 ms rsync) and capped shot lists (8 max).
+// - Capped shot lists (8 max); synced enemies, shots and players are predicted on the real clock between updates.
 // - DS is strictly join-only and NEVER becomes host during host migration.
 
 #include <cmath>
@@ -43,13 +44,18 @@ static std::map<std::string, RemotePlayer> s_remote;
 static std::map<uint32_t, std::string> s_netLootUids;
 static bool s_mp = false;
 static uint32_t s_mpFloorSeed = 0;
-static int s_mpPstateMs = 0, s_mpRsyncMs = 0;
 static uint32_t s_netLootSerial = 0;
 static uint32_t s_netProjSerial = 0;
 static int s_netTgtX[MAX_ROOM_ENEMIES], s_netTgtY[MAX_ROOM_ENEMIES];
+static int16_t s_netVx[MAX_ROOM_ENEMIES], s_netVy[MAX_ROOM_ENEMIES]; // px/s, for prediction
+static int64_t s_netTgtAt[MAX_ROOM_ENEMIES];
 static bool s_netTgtValid[MAX_ROOM_ENEMIES];
 static int s_netSyncedHp[MAX_ROOM_ENEMIES];
 static float s_netLastX = 0, s_netLastY = 0;
+static int64_t s_netSentAt = 0, s_netRsyncSentAt = 0, s_netFrameAt = 0, s_netRsyncAt = 0;
+static int s_netFrameMs = 16; // real length of the last frame
+static int s_netSentGx = -1, s_netSentGy = -1;
+static bool s_netSentDowned = false;
 static bool s_netWasAuthority = false;
 static bool s_mpEnding = false;
 static bool s_netHostLost = false;
@@ -58,9 +64,10 @@ static int64_t s_netBossFxAtMs = 0;
 static int s_netBossHitCdMs = 0;
 static int s_netTetherX = 0, s_netTetherY = 0;
 
-// DS online-mode heavy optimization cadence
-static constexpr int NET_PSTATE_INTERVAL_MS = 120;
-static constexpr int NET_RSYNC_INTERVAL_MS = 180;
+// DS send cadence (real time) and how far received motion is predicted ahead
+static constexpr int NET_PSTATE_INTERVAL_MS = 180;
+static constexpr int NET_RSYNC_INTERVAL_MS = 200;
+static constexpr int NET_PREDICT_MS = 250;
 static constexpr int NET_MAX_SHOTS_IN_PSTATE = 8;
 
 static bool netActive() { return s_mp && Net::g_net.mode != Net::Mode::solo; }
@@ -93,6 +100,7 @@ static void netSetLootUid(const RoomData& r, int slot, const char* uid) {
 static void netResetTargets() {
     for (auto& v : s_netTgtValid) v = false;
     for (auto& v : s_netSyncedHp) v = -1;
+    s_netRsyncAt = 0;
 }
 
 // DS avoids running enemy AI whenever any other alive peer is in the room (and especially any non-DS peer).
@@ -447,8 +455,10 @@ static void netApplyPlayerState(const NJson& st, const std::string& peer) {
     rp.name = lp->name;
     rp.paletteId = lp->paletteId;
     rp.tint = Net::paletteTint(lp->paletteId);
-    rp.gx = (int)st.get("gx").asInt(0);
-    rp.gy = (int)st.get("gy").asInt(0);
+    const int gx = (int)st.get("gx").asInt(0), gy = (int)st.get("gy").asInt(0);
+    if (gx != rp.gx || gy != rp.gy) rp.placed = false; // entered another room: don't glide across it
+    rp.gx = gx;
+    rp.gy = gy;
     rp.tx = (float)st.get("x").asNumber(88);
     rp.ty = (float)st.get("y").asNumber(88);
     rp.vx = (float)st.get("vx").asNumber(0);
@@ -637,7 +647,7 @@ static void netApplyProjectiles(RoomData& r, const NJson& list) {
         found->netTyFx = toFx(y);
         found->vxFx = (fx32)(((int64_t)vx * FX_ONE) / 60);
         found->vyFx = (fx32)(((int64_t)vy * FX_ONE) / 60);
-        found->lifeMs = 500;
+        found->lifeMs = 1000;
     }
     for (auto& pr : s_projs) {
         if (!pr.active || !pr.netSynced) continue;
@@ -672,9 +682,15 @@ static void netApplyEnemyList(RoomData& r, const NJson& list, bool current, bool
         netApplyEnemyStatus(e, *es);
         const int x = (int)es->get("x").asInt(e.x), y = (int)es->get("y").asInt(e.y);
         if (current) {
-            s_netTgtX[i] = x;
-            s_netTgtY[i] = y;
-            s_netTgtValid[i] = true;
+            // wsync positions carry no velocity and are older than the room feed: only use them if it has gone quiet
+            if (detectHits || netNowMs() - s_netRsyncAt >= 500) {
+                s_netTgtX[i] = x;
+                s_netTgtY[i] = y;
+                s_netVx[i] = (int16_t)es->get("vx").asInt(0);
+                s_netVy[i] = (int16_t)es->get("vy").asInt(0);
+                s_netTgtAt[i] = netNowMs();
+                s_netTgtValid[i] = true;
+            }
         } else {
             e.x = (int16_t)x;
             e.y = (int16_t)y;
@@ -804,6 +820,7 @@ static void netApplyRoomState(RoomData& r, const NJson& s) {
     const bool current = (&r == &curRoom());
     const bool prevLocked = r.doorsLocked;
     const bool prevBoss = r.bossDefeated;
+    if (current) s_netRsyncAt = netNowMs();
     r.cleared = s.get("cleared").asBool(r.cleared);
     r.doorsLocked = (s_floor.levelIndex == 6 && r.type == RoomType::boss) ? true : s.get("doorsLocked").asBool(r.doorsLocked);
     if (s.has("bossDefeated")) r.bossDefeated = s.get("bossDefeated").asBool(false);
@@ -839,6 +856,8 @@ static int netUpdateFollowerEnemies(RoomData& r, int dt) {
     s_eTimeMs += (uint32_t)dt;
     const int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
     if (s_netContactCdMs > 0) s_netContactCdMs -= dt;
+    const int64_t now = netNowMs();
+    const int smooth = std::min(256, s_netFrameMs * 256 / 70); // ~70 ms time constant at any frame rate
     for (int i = 0; i < r.enemyCount; i++) {
         EnemySpawn& e = r.enemies[i];
         if (!e.alive) continue;
@@ -856,15 +875,22 @@ static int netUpdateFollowerEnemies(RoomData& r, int dt) {
         if (!s_netTgtValid[i]) {
             s_netTgtX[i] = toInt(e.xFx);
             s_netTgtY[i] = toInt(e.yFx);
+            s_netVx[i] = s_netVy[i] = 0;
+            s_netTgtAt[i] = now;
         }
-        const int tx = s_netTgtX[i], ty = s_netTgtY[i];
+        int tx = s_netTgtX[i], ty = s_netTgtY[i];
+        if (e.frozenMs <= 0 && e.bubbledMs <= 0 && e.timeFrozenMs <= 0) { // predict where it is by now
+            const int age = (int)std::min<int64_t>(now - s_netTgtAt[i], NET_PREDICT_MS);
+            tx += s_netVx[i] * age / 1000;
+            ty += s_netVy[i] * age / 1000;
+        }
         const int dx = tx - toInt(e.xFx), dy = ty - toInt(e.yFx);
         if (std::abs(dx) > 48 || std::abs(dy) > 48) {
             e.xFx = toFx(tx);
             e.yFx = toFx(ty);
         } else {
-            e.xFx += (fx32)(((int64_t)(toFx(tx) - e.xFx) * 3) / 10);
-            e.yFx += (fx32)(((int64_t)(toFx(ty) - e.yFx) * 3) / 10);
+            e.xFx += (fx32)(((int64_t)(toFx(tx) - e.xFx) * smooth) >> 8);
+            e.yFx += (fx32)(((int64_t)(toFx(ty) - e.yFx) * smooth) >> 8);
         }
         if (dx != 0) e.flipX = dx < 0;
         e.x = (int16_t)toInt(e.xFx);
@@ -881,16 +907,22 @@ static int netUpdateFollowerEnemies(RoomData& r, int dt) {
     return alive;
 }
 
+// The host's shots move on the real clock, so they keep pace with the host even when the DS drops frames
 static void netUpdateSyncedProjectile(Projectile& pr) {
-    const fx32 vx = warpVel(pr.vxFx), vy = warpVel(pr.vyFx);
+    const fx32 vx = (fx32)((int64_t)warpVel(pr.vxFx) * s_netFrameMs * 60 / 1000);
+    const fx32 vy = (fx32)((int64_t)warpVel(pr.vyFx) * s_netFrameMs * 60 / 1000);
+    const int smooth = std::min(256, s_netFrameMs * 256 / 100);
+    const int x0 = toInt(pr.xFx), y0 = toInt(pr.yFx);
     pr.xFx += vx;
     pr.yFx += vy;
-    pr.xFx += (pr.netTxFx - pr.xFx) / 6;
-    pr.yFx += (pr.netTyFx - pr.yFx) / 6;
     pr.netTxFx += vx;
     pr.netTyFx += vy;
+    pr.xFx += (fx32)(((int64_t)(pr.netTxFx - pr.xFx) * smooth) >> 8);
+    pr.yFx += (fx32)(((int64_t)(pr.netTyFx - pr.yFx) * smooth) >> 8);
     if (s_player.downed) return;
-    if (iDistSq(toInt(s_player.xFx) - toInt(pr.xFx), toInt(s_player.yFx) - toInt(pr.yFx)) < 10 * 10) {
+    // Check halfway too: a long frame can carry a shot clean across the player
+    const int px = toInt(s_player.xFx), py = toInt(s_player.yFx), x1 = toInt(pr.xFx), y1 = toInt(pr.yFx);
+    if (iDistSq(px - x1, py - y1) < 10 * 10 || iDistSq(px - (x0 + x1) / 2, py - (y0 + y1) / 2) < 10 * 10) {
         pr.active = false;
         damagePlayer(pr.damage, false, true);
     }
@@ -1030,10 +1062,8 @@ static void netChangeFloor(int levelIndex, uint32_t seed) {
 
 static void netApplyWorldSync(const NJson& sync) {
     const int level = (int)sync.get("levelIndex").asInt(s_floor.levelIndex);
-    if (level != s_floor.levelIndex) {
-        netChangeFloor(level, (uint32_t)sync.get("floorSeed").asInt(s_mpFloorSeed));
-        return;
-    }
+    // A lite host sends the whole floor once per floor, so apply it after building the new floor too
+    if (level != s_floor.levelIndex) netChangeFloor(level, (uint32_t)sync.get("floorSeed").asInt(s_mpFloorSeed));
     RoomData& cur = curRoom();
     const bool authHere = netIsRoomAuthority();
     for (const NJson& rs : sync.get("roomStates").items()) {
@@ -1130,6 +1160,10 @@ static void netSetupCallbacks() {
             showToast("Host migrated", Gfx::COL_YELLOW);
         }
     };
+    s_netSentAt = s_netRsyncSentAt = s_netFrameAt = 0;
+    s_netSentGx = s_netSentGy = -1;
+    // Messages sent before these callbacks existed were lost: have the host send the whole floor again
+    n.requestFullSync();
 }
 
 static void netUpdate(int dt) {
@@ -1145,39 +1179,50 @@ static void netUpdate(int dt) {
         s_netWasAuthority = auth;
         netResetTargets();
     }
-    const float px = (float)toInt(s_player.xFx), py = (float)toInt(s_player.yFx);
-    const float vx = dt > 0 ? (px - s_netLastX) * 1000.0f / (float)dt : 0.0f;
-    const float vy = dt > 0 ? (py - s_netLastY) * 1000.0f / (float)dt : 0.0f;
-    s_netLastX = px;
-    s_netLastY = py;
+    // The game steps a fixed 16 ms per frame, so sending and prediction run on the real clock: at 12 fps a frame-based
+    // timer would send (and move synced objects) at a fifth of the intended rate
+    const int64_t now = netNowMs();
+    s_netFrameMs = s_netFrameAt ? (int)std::min<int64_t>(now - s_netFrameAt, 100) : 16;
+    s_netFrameAt = now;
+    Net::g_net.setView(s_player.gx, s_player.gy);
 
-    s_mpPstateMs += dt;
-    if (s_mpPstateMs >= NET_PSTATE_INTERVAL_MS) {
-        s_mpPstateMs = 0;
+    const bool moved = s_player.gx != s_netSentGx || s_player.gy != s_netSentGy || s_player.downed != s_netSentDowned;
+    if (moved || now - s_netSentAt >= NET_PSTATE_INTERVAL_MS) {
+        const float px = (float)toInt(s_player.xFx), py = (float)toInt(s_player.yFx);
+        const int64_t elapsed = now - s_netSentAt;
+        float vx = 0, vy = 0;
+        if (!moved && elapsed > 0 && elapsed < 1000) {
+            vx = (px - s_netLastX) * 1000.0f / (float)elapsed;
+            vy = (py - s_netLastY) * 1000.0f / (float)elapsed;
+        }
+        s_netLastX = px;
+        s_netLastY = py;
+        s_netSentAt = now;
+        s_netSentGx = s_player.gx;
+        s_netSentGy = s_player.gy;
+        s_netSentDowned = s_player.downed;
         Net::g_net.broadcastPlayerState(netBuildPlayerState(vx, vy));
     }
 
-    if (auth) {
-        s_mpRsyncMs += dt;
-        if (s_mpRsyncMs >= NET_RSYNC_INTERVAL_MS) {
-            s_mpRsyncMs = 0;
-            Net::g_net.broadcastRoomSync(netBuildRoomSync(curRoom()));
-        }
+    if (auth && now - s_netRsyncSentAt >= NET_RSYNC_INTERVAL_MS) {
+        s_netRsyncSentAt = now;
+        Net::g_net.broadcastRoomSync(netBuildRoomSync(curRoom()));
     }
 
-    // Smooth remote players
-    const int64_t now = netNowMs();
+    // Move remote players toward where they should be by now
+    const float k = std::min(1.0f, (float)s_netFrameMs / 70.0f);
     for (auto& kv : s_remote) {
         RemotePlayer& rp = kv.second;
         if (rp.hitFlashMs > 0) rp.hitFlashMs = std::max(0, rp.hitFlashMs - dt);
         if (!rp.placed || now - rp.lastRecvMs > 12000) continue;
-        const float dx = rp.tx - rp.x, dy = rp.ty - rp.y;
+        const float age = rp.downed ? 0.0f : (float)std::min<int64_t>(now - rp.lastRecvMs, NET_PREDICT_MS) / 1000.0f;
+        const float dx = rp.tx + rp.vx * age - rp.x, dy = rp.ty + rp.vy * age - rp.y;
         if (dx * dx + dy * dy > 48.0f * 48.0f) {
-            rp.x = rp.tx;
-            rp.y = rp.ty;
+            rp.x += dx;
+            rp.y += dy;
         } else {
-            rp.x += dx * 0.28f;
-            rp.y += dy * 0.28f;
+            rp.x += dx * k;
+            rp.y += dy * k;
         }
     }
 }
