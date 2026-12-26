@@ -4,7 +4,7 @@
 
 Port for the Nintendo DS based off [the original game build in Phaser](https://github.com/faqro/glimmerdeep).
 
-Besides solo play it has experimental join-only online co-op (CO-OP on the title menu) with games hosted on PC, 3DS, Wii, Wii U or Vita. Today's seeded floors are the same as the Phaser version's for the same date. To keep the load on the DS low, it asks other players for a smaller "lite feed" (its own room at a reduced rate, the rest of the floor only when it changes) and prefers not to forward other players' messages. So that states don't queue up behind a stall, the others pause the feed while the DS is silent, and it discards ones more than 5 s old unread. The protocol is in `source/net/lite_feed.hpp`, shared with the other console ports and mirrored by the Phaser version's `LiteFeed.ts`.
+Besides solo play it has experimental join-only online co-op (CO-OP on the title menu). Today's seeded floors are the same as the Phaser version's for the same date. To keep the load on the DS low, it asks other players for a smaller "lite feed" (its own room at a reduced rate, the rest of the floor only when it changes) and prefers not to forward other players' messages. So that states don't queue up behind a stall, the others pause the feed while the DS is silent, and it discards ones more than 5 s old unread. The protocol is in `source/net/lite_feed.hpp`, shared with the other console ports and mirrored by the Phaser version's `LiteFeed.ts`.
 
 ## Requirements
 
