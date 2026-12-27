@@ -449,7 +449,7 @@ static void netBroadcastItemFx(const char* itemId, int x = -1, int y = -1, int t
 static void netEnemyMove(RoomData& r, EnemySpawn& e, int x, int y);
 static bool netReviveAlly(const char* itemId, int amountHp, bool all);
 static void netReviveLongestDownedOnBossDefeat();
-static bool netHostMayAdvance();
+static bool netMayAdvance();
 static int netCountRemoteHeldItems();
 static void netUpdateVisualProjectile(Projectile& pr, RoomData& r);
 static bool netSyringeHit(const Projectile& pr, int healAmount);
@@ -828,6 +828,11 @@ static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
     if (spawnsEnemies) {
         bool hasAlive = false;
         bool spawnedIn = false;
+        // No spawn-in for enemies a teammate has already fought
+        bool spawnIn = firstVisit && !r.engaged;
+        for (int i = 0; i < r.enemyCount; i++) {
+            if (!r.enemies[i].alive || r.enemies[i].hp < r.enemies[i].maxHp) spawnIn = false;
+        }
         for (int i = 0; i < r.enemyCount; i++) {
             EnemySpawn& e = r.enemies[i];
             if (!e.alive) continue;
@@ -839,7 +844,7 @@ static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
             if (e.isBoss) g_save.discoverBoss(e.defId);
             else if (std::string_view(e.defId) != "tutorial_dummy") g_save.discoverEnemy(e.defId);
             e.spawnInMs = 0;
-            if (firstVisit && std::string_view(e.defId) != "tutorial_dummy") {
+            if (spawnIn && std::string_view(e.defId) != "tutorial_dummy") {
                 e.spawnInMs = (int16_t)enemySpawnInTotalMs(e);
                 spawnedIn = true;
             }

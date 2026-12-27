@@ -624,7 +624,7 @@ static bool worldInteract() {
     // 6. Exit Portal (spawned once the boss is defeated, room center)
     if (r.type == RoomType::boss && r.bossDefeated) {
         if (iDistSq(px - worldRoomCenterX(r), py - worldRoomCenterY(r)) < 32 * 32) {
-            if (!netHostMayAdvance()) return true;
+            if (!netMayAdvance()) return true;
             g_audio.playSfx(SfxId::unlock);
             advanceFloor();
             return true;

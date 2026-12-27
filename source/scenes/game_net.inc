@@ -973,12 +973,15 @@ static void netApplyProjectiles(RoomData& r, const NJson& list) {
 static void netApplyEnemyList(RoomData& r, const NJson& list, bool current, bool detectHits = false) {
     for (int i = 0; i < r.enemyCount; i++) {
         EnemySpawn& e = r.enemies[i];
-        if (!e.alive) continue;
+        // Away from its room a boss is only listed once someone has fought it, and its defeat arrives as bossDefeated
+        const bool awayBoss = e.isBoss && !current;
+        if (!e.alive && !awayBoss) continue;
         const NJson* es = nullptr;
         for (const NJson& cand : list.items()) {
             if (cand.get("uid").asString() == e.uid) { es = &cand; break; }
         }
         if (!es || !es->get("alive").asBool(true) || es->get("hp").asNumber(1) <= 0) {
+            if (awayBoss) continue;
             if (current) {
                 spawnBurst(e.x, e.y, 0xffe066, 10);
                 g_audio.playSfx(SfxId::hit);
@@ -988,6 +991,10 @@ static void netApplyEnemyList(RoomData& r, const NJson& list, bool current, bool
             continue;
         }
         const int16_t newHp = (int16_t)std::lround(es->get("hp").asNumber(e.hp / 4.0) * 4.0);
+        if (e.isBoss) {
+            e.alive = true;
+            r.bossFought = true;
+        }
         if (detectHits && current) {
             if (newHp < (s_netSyncedHp[i] >= 0 ? s_netSyncedHp[i] : e.hp)) {
                 e.hitFlashMs = 120;
@@ -1014,6 +1021,7 @@ static void netApplyEnemyList(RoomData& r, const NJson& list, bool current, bool
                 s_netTgtValid[i] = true;
             }
         } else {
+            if (std::abs(x - e.x) > 2 || std::abs(y - e.y) > 2) r.engaged = true;
             e.x = (int16_t)x;
             e.y = (int16_t)y;
             e.xFx = toFx(x);
@@ -1387,6 +1395,8 @@ static bool netOnLocalZeroHp() {
     if (!netActive()) return false;
     s_player.hp = 0;
     s_player.hpQuarter = 0;
+    // A downed player stops being the room authority, so leaving to spectate would no longer save the room
+    if (netIsRoomAuthority()) saveRoomEnemyPositions(curRoom());
     s_player.downed = true;
     s_player.dodgeMs = 0;
     s_player.invulnMs = 0;
@@ -1533,9 +1543,18 @@ static int netCountRemoteHeldItems() {
 }
 
 // Only the host takes the exit portal; the DS is never host
-static bool netHostMayAdvance() {
+// The DS never hosts: once every living player is in the boss room, taking the exit portal asks the host to change the floor
+static bool netMayAdvance() {
     if (!netActive()) return true;
-    showToast("Waiting for host at portal...", Gfx::COL_MINT);
+    const RoomData& r = curRoom();
+    for (const auto& kv : s_remote) {
+        const RemotePlayer& rp = kv.second;
+        if (!rp.downed && (rp.gx != r.gx || rp.gy != r.gy)) {
+            showToast("Waiting for teammates in Boss Room!", Gfx::COL_YELLOW);
+            return false;
+        }
+    }
+    Net::g_net.broadcastInteract(netInteractBase("portal", r.gx, r.gy));
     return false;
 }
 
@@ -1665,10 +1684,6 @@ static void netChangeFloor(int levelIndex, uint32_t seed) {
     s_mpFloorSeed = seed;
     s_l7GateToastShown = false;
     bossOnNewFloor();
-    if (s_player.downed) {
-        s_player.downed = false;
-        s_player.hp = (int16_t)std::max(1, s_player.maxHp / 2);
-    }
     for (auto& kv : s_remote) kv.second.placed = false;
     if (levelIndex == 6) enterRoomPx(s_floor.startGx, s_floor.startGy, 64, 72);
     else enterRoom(s_floor.startGx, s_floor.startGy, 5, 5);

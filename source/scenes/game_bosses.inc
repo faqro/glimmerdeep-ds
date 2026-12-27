@@ -1031,7 +1031,12 @@ static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
         g_audio.setMusicTrack(bossNormalTrack());
         return;
     }
-    if (s_floor.levelIndex == 6) {
+    bool fought = false;
+    for (int i = 0; i < r.enemyCount; i++) {
+        const EnemySpawn& e = r.enemies[i];
+        if (e.isBoss && e.alive && e.hp > 0) fought = r.bossFought;
+    }
+    if (s_floor.levelIndex == 6 && !fought) {
         // Level 7 boss room starts eerily empty until the player steps inward
         r.nyarSummonPending = true;
         for (int i = 0; i < r.enemyCount; i++) if (r.enemies[i].isBoss) r.enemies[i].alive = false;
@@ -1039,6 +1044,7 @@ static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
         g_audio.setMusicTrack(bossNormalTrack());
         return;
     }
+    r.nyarSummonPending = false;
     r.doorsLocked = true;
     bool spawnedIn = false;
     for (int i = 0; i < r.enemyCount; i++) {
@@ -1046,20 +1052,25 @@ static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
         if (!e.isBoss) continue;
         const auto* bd = Data::findBoss(e.defId);
         if (!bd) continue;
+        const bool keep = fought && e.alive && e.hp > 0;
+        const int16_t hp = keep ? e.hp : (int16_t)(bd->hp * 4);
+        const int16_t x = keep ? e.x : 128, y = keep ? e.y : 88;
         e = EnemySpawn{};
         e.defId = bd->id;
         e.isBoss = true;
         e.alive = true;
-        e.x = 128;
-        e.y = 88;
-        e.xFx = toFx(128);
-        e.yFx = toFx(88);
-        e.hp = (int16_t)(bd->hp * 4);
-        e.maxHp = e.hp;
+        std::snprintf(e.uid, sizeof(e.uid), "boss"); // Phaser's uid, so co-op peers keep matching it
+        e.x = x;
+        e.y = y;
+        e.xFx = toFx(x);
+        e.yFx = toFx(y);
+        e.hp = hp;
+        e.maxHp = std::max(hp, (int16_t)(bd->hp * 4));
         enemyInitRuntime(e, i);
         s_bs.aiTimer = eRandRange(300, 900);
         g_save.discoverBoss(bd->id);
-        if (firstVisit) {
+        r.bossFought = true;
+        if (firstVisit && !keep) {
             e.spawnInMs = (int16_t)enemySpawnInTotalMs(e);
             spawnedIn = true;
         }
@@ -1068,7 +1079,12 @@ static void bossOnEnterRoom(RoomData& r, bool firstVisit) {
         showToast(msg, Gfx::COL_PINK);
     }
     if (spawnedIn) g_audio.playSfx(SfxId::enemy_spawn);
-    g_audio.setMusicTrack(MusicTrack::boss);
+    if (s_floor.levelIndex == 6) {
+        g_audio.setMusicTrack(MusicTrack::nyar_boss);
+        bossLaughStart();
+    } else {
+        g_audio.setMusicTrack(MusicTrack::boss);
+    }
 }
 
 static void bossStartSummon(RoomData& r) {
@@ -1108,6 +1124,7 @@ static void bossFinishSummon(RoomData& r) {
         e.maxHp = e.hp;
         enemyInitRuntime(e, i);
         std::snprintf(e.uid, sizeof(e.uid), "boss"); // Phaser's uid, so co-op peers keep matching it
+        r.bossFought = true;
         g_save.discoverBoss(bd->id);
         break;
     }
