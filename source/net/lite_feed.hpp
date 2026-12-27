@@ -190,15 +190,43 @@ inline void keepTrue(const Json& src, Json& dst, const char* key) {
     if (src.get(key).asBool(false)) dst.set(key, true);
 }
 
-// Inventory and own shots are left out: a lite peer draws neither. Fields at the receiver's defaults are left out too.
-// `t` (the sender's clock, ms) lets the receiver drop states that are seconds old.
-inline Json trimPlayerState(const Json& s, int64_t sentAt) {
+inline Json trimShots(const Json& list, size_t max = 24) {
+    Json out = Json::array();
+    for (const Json& p : list.items()) {
+        if (out.size() >= max) break;
+        Json o = Json::object();
+        keep(p, o, "uid");
+        for (const char* k : { "x", "y" }) keepInt(p, o, k);
+        for (const char* k : { "vx", "vy" }) keepInt(p, o, k, true);
+        if (p.get("color").asInt(0xffffff) != 0xffffff) keep(p, o, "color");
+        if (p.get("damage").asNumber(1) != 1) keep(p, o, "damage");
+        if (p.get("textureKey").asString("proj_orb") != "proj_orb") keep(p, o, "textureKey");
+        if (p.get("scale").asNumber(1) != 1) keep(p, o, "scale");
+        if (p.get("spinSpeed").asNumber(0) != 0) keep(p, o, "spinSpeed");
+        for (const char* k : { "burns", "rotateToVelocity", "fromPlayer", "starBomb" }) keepTrue(p, o, k);
+        out.push(o);
+    }
+    return out;
+}
+
+// The inventory is left out: a lite peer doesn't draw it. Own shots only go to lite peers in the same room (`shots`).
+// Fields at the receiver's defaults are left out too. `t` (the sender's clock, ms) lets the receiver drop old states.
+inline Json trimPlayerState(const Json& s, int64_t sentAt, bool shots = false) {
     Json o = Json::object();
     o.set("lite", 1);
     o.set("t", sentAt);
-    for (const char* k : { "gx", "gy", "x", "y" }) keepInt(s, o, k);
+    if (shots) {
+        o.set("projectiles", trimShots(s.get("projectiles"), 16));
+        keep(s, o, "skeletons");
+    }
+    if (s.has("inventory")) { // boss supply drops count held items
+        int held = 0;
+        for (const Json& it : s.get("inventory").items()) held += it.isObject() ? 1 : 0;
+        o.set("held", held);
+    }
+    for (const char* k : { "gx", "gy", "x", "y", "vgx", "vgy" }) keepInt(s, o, k);
     for (const char* k : { "vx", "vy", "downedTimerMs" }) keepInt(s, o, k, true);
-    for (const char* k : { "hp", "maxHp" }) keep(s, o, k);
+    for (const char* k : { "hp", "maxHp", "shield" }) keep(s, o, k);
     for (const char* k : { "downed", "dodging", "flipX" }) keepTrue(s, o, k);
     if (s.get("animState").asString("idle") != "idle") keep(s, o, "animState");
     Json st = Json::array();
@@ -211,23 +239,6 @@ inline Json trimPlayerState(const Json& s, int64_t sentAt) {
     }
     if (st.size()) o.set("statusEffects", st);
     return o;
-}
-
-inline Json trimShots(const Json& list) {
-    Json out = Json::array();
-    for (const Json& p : list.items()) {
-        Json o = Json::object();
-        keep(p, o, "uid");
-        for (const char* k : { "x", "y" }) keepInt(p, o, k);
-        for (const char* k : { "vx", "vy" }) keepInt(p, o, k, true);
-        if (p.get("color").asInt(0xffffff) != 0xffffff) keep(p, o, "color");
-        if (p.get("damage").asNumber(1) != 1) keep(p, o, "damage");
-        if (p.get("textureKey").asString("proj_orb") != "proj_orb") keep(p, o, "textureKey");
-        if (p.get("scale").asNumber(1) != 1) keep(p, o, "scale");
-        for (const char* k : { "burns", "rotateToVelocity", "fromPlayer", "starBomb" }) keepTrue(p, o, k);
-        out.push(o);
-    }
-    return out;
 }
 
 inline Json trimRoomSync(const Json& s, int64_t sentAt) {
@@ -308,7 +319,8 @@ public:
     void seePlayerState(const std::string& peer, const Json& state, int64_t now) {
         Peer& p = peers_[peer];
         p.heardAt = now;
-        const int gx = (int)state.get("gx").asInt(-1), gy = (int)state.get("gy").asInt(-1);
+        // A downed player watching another room sends it as vgx / vgy: feed that room
+        const int gx = (int)state.get("vgx").asInt(state.get("gx").asInt(-1)), gy = (int)state.get("vgy").asInt(state.get("gy").asInt(-1));
         if (gx != p.gx || gy != p.gy) {
             p.gx = gx;
             p.gy = gy;
@@ -321,13 +333,24 @@ public:
         Peer& p = peers_[peer];
         if (quiet(p, now)) return false;
         std::string key;
-        for (const char* k : { "gx", "gy", "downed", "hp" }) state.get(k).dump(key);
+        for (const char* k : { "gx", "gy", "downed", "hp", "shield" }) state.get(k).dump(key);
         const bool same = p.gx < 0 || (state.get("gx").asInt(-1) == p.gx && state.get("gy").asInt(-1) == p.gy);
         const int interval = same ? prof.pstateMs : std::max(prof.pstateMs, 1000);
         if (key == p.pstateKey && now - p.pstateAt < interval - kSlackMs) return false;
         p.pstateKey = key;
         p.pstateAt = now;
-        out = trimPlayerState(state, now);
+        out = trimPlayerState(state, now, same);
+        return true;
+    }
+
+    // Attacks and item effects, only in the peer's room
+    bool attack(const std::string& peer, const Json& ev, int64_t now, Json& out) {
+        Peer& p = peers_[peer];
+        if (quiet(p, now) || (p.gx >= 0 && (ev.get("gx").asInt(-1) != p.gx || ev.get("gy").asInt(-1) != p.gy))) return false;
+        out = Json::object();
+        out.set("lite", 1);
+        out.set("t", now);
+        for (const auto& m : ev.members()) out.set(m.first, rounded(m.second));
         return true;
     }
 
@@ -416,11 +439,11 @@ std::map<std::string, Caps> capsOf(const Players& players, const std::string& me
     return out;
 }
 
-enum class Feed { player, room, world, none };
+enum class Feed { player, room, world, attack };
 
 // When lite peers are present: full-rate peers get `data` as before (relayFull(id) for indirect ones) and each lite peer
-// its own trimmed, paced copy through sendOne(id, message), or nothing for Feed::none. Returns false without lite peers,
-// so the caller broadcasts as before.
+// its own trimmed, paced copy through sendOne(id, message). Returns false without lite peers, so the caller broadcasts
+// as before.
 template <class Players, class RelayFull, class SendOne>
 bool sendSplit(Sender& sender, Feed feed, wiistero::Action& action, const Json& data, const Players& players,
                const std::string& me, const std::set<std::string>& direct, int64_t now, RelayFull relayFull, SendOne sendOne) {
@@ -440,9 +463,10 @@ bool sendSplit(Sender& sender, Feed feed, wiistero::Action& action, const Json& 
     for (const auto& p : players) {
         if (p.peerId == me || !p.caps.profile.lite) continue;
         Json out;
-        const bool due = feed == Feed::player ? sender.playerState(p.peerId, p.caps.profile, data, now, out)
+        const bool due = feed == Feed::player  ? sender.playerState(p.peerId, p.caps.profile, data, now, out)
                          : feed == Feed::room  ? sender.roomSync(p.peerId, p.caps.profile, data, now, out)
-                         : feed == Feed::world && sender.worldSync(p.peerId, p.caps.profile, data, now, out);
+                         : feed == Feed::world ? sender.worldSync(p.peerId, p.caps.profile, data, now, out)
+                                               : sender.attack(p.peerId, data, now, out);
         if (due) sendOne(p.peerId, out);
     }
     return true;

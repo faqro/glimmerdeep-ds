@@ -58,7 +58,7 @@ struct StatusEffectMeta {
 
 inline constexpr std::array<ConsumableDef, 24> CONSUMABLES = {{
     { "heartdew_potion", "Heartdew Potion", Rarity::common, "Restores 4 HP. One use.", 1, "item_heartdew_potion", 16, false },
-    { "syringe", "Syringe", Rarity::common, "Shoot to heal an ally 1.5 hearts (solo: heals self).", 1, "item_syringe", 12, false },
+    { "syringe", "Syringe", Rarity::common, "Shoot to heal an ally 1.5 hearts (alone: heals self).", 1, "item_syringe", 12, false },
     { "star_bomb", "Star Bomb", Rarity::common, "Explodes for 10 AoE dmg & opens secret walls.", 1, "item_star_bomb", 14, false },
     { "fairy_dust", "Fairy Dust", Rarity::common, "Restores 2 stamina & grants Moonblessed.", 1, "item_fairy_dust", 12, false },
     { "revive_totem", "Revive Totem", Rarity::rare, "Revives a downed ally (or saves you once).", 1, "item_revive_totem", 28, false },

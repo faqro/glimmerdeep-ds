@@ -55,6 +55,7 @@ struct DecoyPlush {
     int16_t x = 0;
     int16_t y = 0;
     int16_t timerMs = 0;
+    bool visual = false; // a teammate's: only shown
 };
 static constexpr int MAX_DECOYS = 4;
 static DecoyPlush s_decoys[MAX_DECOYS];
@@ -66,6 +67,7 @@ struct MeteorStrike {
     int16_t blazeMs = 0;
     int16_t mx = 0;
     int16_t my = 0;
+    bool visual = false; // a teammate's: only shown
 };
 static constexpr int MAX_METEORS = 6;
 static MeteorStrike s_meteors[MAX_METEORS];
@@ -88,6 +90,7 @@ static constexpr int MAX_RAIN_DROPS = 28;
 static constexpr int RAIN_DROPS_ACTIVE = MAX_RAIN_DROPS / 2; // DS shows half of Phaser-style rain density
 static constexpr int MAX_WIND_STREAKS = 16;
 static RainDrop s_rainDrops[MAX_RAIN_DROPS];
+static int s_rainStepMs = 0; // time the drops have not been moved by yet
 static WindStreak s_windStreaks[MAX_WIND_STREAKS];
 static uint32_t s_floorWeatherElapsedMs = 0;
 static uint32_t s_roomWeatherOffsets[GRID_SIZE][GRID_SIZE];
@@ -105,6 +108,8 @@ struct CloudbreakerStep {
 };
 static constexpr int MAX_CB_STEPS = 18;
 static CloudbreakerStep s_cbSteps[MAX_CB_STEPS];
+static constexpr int MAX_NET_CB_STEPS = 9;
+static CloudbreakerStep s_netCbSteps[MAX_NET_CB_STEPS]; // a teammate's: only shown
 static uint32_t s_cbHitMask = 0;
 
 struct CometTrailNode {
@@ -131,6 +136,10 @@ static constexpr int MAX_SKELETONS = 4;
 static SummonedSkeleton s_skeletons[MAX_SKELETONS];
 
 static Projectile s_projs[MAX_PROJECTILES];
+static bool s_netVisualProj = false; // wNewProj marks the shots it spawns as visual-only while a teammate's attack is replayed
+static uint32_t s_netReplayOwner = 0;
+static bool s_netFollowerView = false; // co-op: another peer simulates the room on screen (set by netUpdate)
+static int s_netTetherX = 0, s_netTetherY = 0; // the simulator's life-drain target
 static Particle s_parts[MAX_PARTICLES];
 static bool s_isTutorial = false;
 static bool s_paused = false;
@@ -143,7 +152,7 @@ static int s_shakeMag = 2;
 static int s_giantStepShakeCooldownMs = 0;
 static int s_giantStompCooldownMs = 0;
 static bool s_consumableShot = false; // consumable projectiles ignore wild_magic/sparkling speed mods
-static void triggerStarBomb(int x, int y, bool opensSecretWalls = true);
+static void triggerStarBomb(int x, int y, bool opensSecretWalls = true, bool visualOnly = false);
 static void resetItemRoomState();
 static void triggerStarseed();
 static void onRoomClearedArtifacts();
@@ -292,6 +301,7 @@ static void initFloorWeather() {
     s_acidRainDmgTimerMs = 7000;
     s_playerWindSlowMs = 0;
     for (auto& d : s_rainDrops) d.active = false;
+    s_rainStepMs = 0;
     for (auto& w : s_windStreaks) w.active = false;
 
     struct RC { uint8_t gx, gy; };
@@ -393,7 +403,6 @@ static Particle* newParticle() {
 // One particle travelling (dx, dy) px over lifeMs (linear, fading out like Phaser's alpha tween).
 static bool netActive();
 static void emitParticle(int x, int y, int dx, int dy, int lifeMs, uint32_t color, bool star, bool shrink = false) {
-    if (netActive()) return;
     Particle* p = newParticle();
     if (!p) return;
     const int frames = std::max(1, (lifeMs * 60 + 500) / 1000);
@@ -420,9 +429,11 @@ static void netOnShopBuy(RoomData& r, int idx);
 static void netOnSpikeArmed(int idx);
 static void netOnBlockMoved(int idx, int ntx, int nty);
 static void netOnBlocksReset();
+static void netOnPuzzle(const RoomData& r, const char* part, int value);
+static void netOnSecret(const RoomData& r, const char* what);
 static void netOnPillarUsed(RoomData& r, int idx);
 static void netOnAnvilUsed(RoomData& r);
-static bool netRedirectEnemyDamage(RoomData& r, EnemySpawn& e, int dmgQ4);
+static bool netRedirectEnemyDamage(RoomData& r, EnemySpawn& e, int dmgQ4, int knockAng);
 static bool netOnLocalZeroHp();
 static void netUpdateSyncedProjectile(Projectile& pr);
 static int netUpdateFollowerEnemies(RoomData& r, int dt);
@@ -430,12 +441,27 @@ static void netAssignFloorLootUids();
 static void netSetupCallbacks();
 static void netUpdate(int dt);
 static void netDrawRemotePlayers(int camX, int camY);
+static void netRenderRemoteSlashes(int camX, int camY);
+static void netRenderRemoteFx(int camX, int camY);
+static void netBroadcastAttack(const char* weaponId, int16_t angle);
+static void netBroadcastHeldAttack(int dt);
+static void netBroadcastItemFx(const char* itemId, int x = -1, int y = -1, int tx = -1, int ty = -1, int roll = -1);
+static void netEnemyMove(RoomData& r, EnemySpawn& e, int x, int y);
+static bool netReviveAlly(const char* itemId, int amountHp, bool all);
+static void netReviveLongestDownedOnBossDefeat();
+static bool netHostMayAdvance();
+static int netCountRemoteHeldItems();
+static void netUpdateVisualProjectile(Projectile& pr, RoomData& r);
+static bool netSyringeHit(const Projectile& pr, int healAmount);
+static bool netAllyInRoom();
+static bool netDownedFrame(int dt);
+static void netOnMirrorTurned(RoomData& r, int idx);
+static void netOnBossSummon(RoomData& r);
+static bool netAnyAllyDown();
 
 // Phaser GameScene.spawnParticles: star/spark alternate (even index = star), each flies 10..26px in a random direction and fades
 // over 280ms. The DS always uses the 'reduced' particle quality: half the count (min 1).
-// Online mode skips decorative particle bursts to save ARM9 cycles for Wiistero.
 static void spawnBurst(int x, int y, uint32_t color, int count) {
-    if (netActive()) return;
     const int n = std::max(1, count / 2);
     for (int i = 0; i < n; i++) {
         const int16_t ang = (int16_t)(partRand() & 0x7FFF);
@@ -650,7 +676,7 @@ static GameHud::View makeHudView() {
     v.shopOpen = s_shopOpen;
     v.mapExpanded = s_mapExpanded;
     v.isTutorial = s_isTutorial;
-    v.cheatSkip = g_save.settings().cheatMode != CheatMode::off;
+    v.cheatSkip = !netActive() && g_save.settings().cheatMode != CheatMode::off;
     v.pauseCursor = s_pauseCursor;
     v.shopCursor = s_shopCursor;
     v.toast = s_toastMs > 0 ? s_toast : nullptr;
@@ -755,6 +781,7 @@ static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
     resetItemRoomState();
     resetTransientEffects();
     for (auto& cb : s_cbSteps) cb.active = false;
+    for (auto& cb : s_netCbSteps) cb.active = false;
     for (auto& cn : s_cometNodes) cn.active = false;
     s_cometTrailActiveMs = 0;
     s_cometTrailAccumMs = 0;
@@ -765,6 +792,8 @@ static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
     RoomData& r = curRoom();
     const bool firstVisit = !r.visited;
     r.visited = true;
+    // A hidden room someone walks into shows on everyone's map
+    if (firstVisit && r.type == RoomType::secret) netOnSecret(r, "found");
     worldOnEnterRoom();
 
     // Wandering Eye reveals every secret room on the floor
@@ -772,7 +801,10 @@ static void enterRoomPx(int gx, int gy, int spawnX, int spawnY) {
         for (int ry = 0; ry < GRID_SIZE; ry++) {
             for (int rx = 0; rx < GRID_SIZE; rx++) {
                 RoomData& sr = s_floor.rooms[ry][rx];
-                if (sr.exists && sr.type == RoomType::secret) sr.secretRevealed = true;
+                if (sr.exists && sr.type == RoomType::secret && !sr.secretRevealed) {
+                    sr.secretRevealed = true;
+                    netOnSecret(sr, "wall");
+                }
             }
         }
     }
@@ -985,7 +1017,6 @@ static void damageSkeleton(SummonedSkeleton& sk, int dmg) {
 }
 
 static void onPlayerZeroHp() {
-    if (netOnLocalZeroHp()) return;
     if (s_isTutorial) {
         const RoomData& tr = curRoom();
         setFullHp();
@@ -1018,6 +1049,7 @@ static void onPlayerZeroHp() {
         }
     }
 
+    if (netOnLocalZeroHp()) return;
     if (s_runEnding) return;
     s_runEnding = true;
     g_audio.stopAllGameplayLoops();
@@ -1030,9 +1062,10 @@ static void onPlayerZeroHp() {
 
 // fromBurn: the damage tick of a burn that started before the Titan Shroom; everything else is ignored while giant
 static void damagePlayer(int dmg, bool fromBurn = false, bool fromProjectile = false, bool ignoreGiant = false) {
-    auto cm = g_save.settings().cheatMode;
+    // Cheats only exist in singleplayer
+    auto cm = netActive() ? CheatMode::off : g_save.settings().cheatMode;
     if (cm == CheatMode::immortal || cm == CheatMode::immortal_tester) return;
-    if (s_player.invulnMs > 0 || s_roomEntryGraceMs > 0 || (s_player.dodgeMs > 0 && !(fromProjectile && s_lanceMs > 0)) || s_runEnding) return;
+    if (s_player.invulnMs > 0 || s_roomEntryGraceMs > 0 || (s_player.dodgeMs > 0 && !(fromProjectile && s_lanceMs > 0)) || s_runEnding || s_player.downed) return;
     if (hasStatus(s_player, StatusId::giant) && !fromBurn && !ignoreGiant) return;
 
     int coreIdx = hasArtifact(s_player, "everheart_core");
@@ -1167,7 +1200,8 @@ static void spawnPlayerProj(int16_t ang, int speedPxPerSec, int dmgQ4, int16_t l
 // the stored aim angle itself is never touched.
 static int16_t attackAimAngle(const RoomData& r) {
     const int16_t base = s_player.aimAngle;
-    if (!g_save.settings().autoAim) return base;
+    // A replayed teammate attack already carries the direction they fired in
+    if (s_netVisualProj || !g_save.settings().autoAim) return base;
     constexpr int CONE_HALF = BRAD_FULL / 32;
     const int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
     int16_t best = base;
@@ -1234,11 +1268,13 @@ static bool tryLanceCharge(int16_t ang) {
     g_audio.playSfx(SfxId::stab);
     g_audio.playSfx(SfxId::dodge);
     spawnBurst(toInt(s_player.xFx), toInt(s_player.yFx), 0xc4a1ff, 8);
+    netBroadcastAttack("umbral_lance", ang);
     int cometIdx = hasArtifact(s_player, "tiny_comet");
     if (cometIdx >= 0) {
         consumeUse(s_player, cometIdx, 1);
         s_cometTrailActiveMs = chargeMs;
         s_cometTrailAccumMs = 20;
+        netBroadcastItemFx("tiny_comet");
         redrawSubScreen();
     }
     triggerShake(260, 2);
@@ -1350,11 +1386,15 @@ static void firePlayerAttack() {
         return;
     }
 
+    // Teammates are told the direction fired (auto aim included), picked before the hit can kill its target
+    const int16_t aim = netActive() ? attackAimAngle(r) : 0;
+
     // Bare-fists weak punch when active slot is empty or holding a passive artifact
     if (slot.empty() || slot.category == ItemCategory::artifact) {
         if (s_player.dodgeMs > 0) return;
         s_player.attackCooldownMs = 300;
         wMeleeAttack(nullptr, s_player.activeSlot, r);
+        netBroadcastAttack("unarmed", aim);
         return;
     }
 
@@ -1367,6 +1407,8 @@ static void firePlayerAttack() {
     }
     if (s_player.dodgeMs > 0) return;
     fireEquippedWeapon(s_player.activeSlot, *w, r);
+    // No cooldown means nothing was fired (no stamina, or a held weapon)
+    if (s_player.attackCooldownMs > 0) netBroadcastAttack(w->id, aim);
 }
 #include "game_world.inc"
 
@@ -1408,6 +1450,122 @@ static void handleInteract() {
 
 #include "game_enemies.inc"
 #include "game_bosses.inc"
+
+// A melee swing / thrust animation (the local one is built from the s_slash* globals, teammates' from their attack events)
+struct SlashFx {
+    int timerMs = 0;
+    int16_t angle = 0;
+    int range = 0;
+    bool is360 = false, whip = false, thrust = false, axe = false, lance = false;
+    const char* icon = nullptr;
+    uint32_t color = 0xffffff;
+    int thrustSpr = 0;
+};
+
+static void renderSlashFx(const SlashFx& f, int sx, int sy) {
+    if (f.timerMs <= 0) return;
+    if (f.lance) {
+        const fx32 lc = fxCos(f.angle), ls = fxSin(f.angle);
+        Gfx::g_renderer.drawTopItem(sx + toInt(lc * 24), sy + toInt(ls * 24), Assets::findItemIcon("item_umbral_lance"), (int16_t)(f.angle + 4096), true, 512);
+    } else if (f.axe) {
+        // Obsidian Axe: slams forward 8px -> 24px over first 110ms, then impact ring at 24px
+        int elapsed = 220 - f.timerMs;
+        int dist = (elapsed < 110) ? (8 + (16 * elapsed) / 110) : 24;
+        int ax = sx + toInt(fxCos(f.angle) * dist);
+        int ay = sy + toInt(fxSin(f.angle) * dist);
+        if (f.icon) {
+            Gfx::g_renderer.drawTopItem(ax, ay, Assets::findItemIcon(f.icon), (int16_t)(f.angle + 4096), true);
+        }
+        if (elapsed >= 110) {
+            int slamX = sx + toInt(fxCos(f.angle) * 24);
+            int slamY = sy + toInt(fxSin(f.angle) * 24);
+            for (int k = 0; k < 6; k++) {
+                int16_t a = (int16_t)((k * BRAD_FULL) / 6);
+                Gfx::g_renderer.drawTopProj(slamX + toInt(fxCos(a) * 14), slamY + toInt(fxSin(a) * 14), 1);
+            }
+        }
+    } else if (f.whip || f.thrust) {
+        // Forward thrust / whip line: thin spark streak ending at exact range + weapon sprite thrusting out
+        int ext = (f.timerMs > 90) ? (180 - f.timerMs) : f.timerMs;
+        if (f.thrust && f.icon) {
+            bool isFork = (std::string_view(f.icon) == "item_shadow_fork");
+            bool isNeedle = (std::string_view(f.icon) == "item_frost_needle");
+            int maxThrust = std::min(f.range, isFork ? 36 : (isNeedle ? 20 : 28));
+            if (maxThrust < 8) maxThrust = 8;
+            int curDist = 6 + ((maxThrust - 6) * ext) / 90;
+            int16_t pokeRot = (int16_t)(f.angle + (isFork ? 8192 : 4096));
+            Gfx::g_renderer.drawTopItem(sx + toInt(fxCos(f.angle) * curDist), sy + toInt(fxSin(f.angle) * curDist),
+                                        Assets::findItemIcon(f.icon), pokeRot, true);
+            int sparkSpr = (int)(Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE);
+            for (int d = 8; d <= f.range - 6; d += 6) {
+                Gfx::g_renderer.drawTopProj(sx + toInt(fxCos(f.angle) * d), sy + toInt(fxSin(f.angle) * d), sparkSpr);
+            }
+        } else {
+            int sprIdx = f.whip ? (int)(Assets::findProjSprite("proj_spore") - Assets::PROJ_BASE) : f.thrustSpr;
+            int maxDist = (f.range * ext) / 90;
+            for (int d = 8; d <= maxDist; d += 8) {
+                Gfx::g_renderer.drawTopProj(sx + toInt(fxCos(f.angle) * d), sy + toInt(fxSin(f.angle) * d), sprIdx, f.angle, true);
+            }
+        }
+    } else if (f.is360) {
+        // Lantern Flail: centered on player, radius 27px -> 36px over 150ms
+        int elapsed = clampInt(150 - f.timerMs, 0, 150);
+        if (elapsed > 110 && (s_frame & 1)) { /* quick fade out */ }
+        else {
+            int baseSc = 460; // radius range*0.75 = 27px (large circle cell radius is 15px)
+            int sc = baseSc + (baseSc * 35 * elapsed) / (100 * 150);
+            Gfx::g_renderer.drawTopSlashCircle(sx, sy, sc, 0, true, f.color);
+        }
+    } else if (f.icon) {
+        // Sweeping weapon sprite (crescent_katana, vine_scythe, frost_fang, astral_greatsword): 45-deg arc
+        bool isGreatsword = (std::string_view(f.icon) == "item_astral_greatsword");
+        bool isScythe = (std::string_view(f.icon) == "item_vine_scythe");
+        int dur = isGreatsword ? 145 : 105;
+        int elapsed = clampInt(dur - f.timerMs, 0, dur);
+        int16_t sweepAng = (int16_t)(f.angle - 2048 + (elapsed * 4096) / dur);
+        int16_t rotOff = isScythe ? 8192 : 4096;
+        int radialOff = isGreatsword ? 22 : (isScythe ? 12 : 10);
+        int trailR = isGreatsword ? 44 : (isScythe ? 35 : 21);
+        int wx = sx + toInt(fxCos(sweepAng) * radialOff);
+        int wy = sy + toInt(fxSin(sweepAng) * radialOff);
+        if (isScythe) {
+            // pivot is the handle base (6.5, 15) of the 16x16 sprite; the sprite rotates about its centre, so offset the centre to put the base on the radial-offset point
+            const fx32 c = fxCos((int16_t)(sweepAng + rotOff)), s = fxSin((int16_t)(sweepAng + rotOff));
+            const fx32 lx = -9696, ly = 45248; // (-1.5, 7) px * 404/256 in Q12
+            wx -= toInt(fxMul(lx, c) - fxMul(ly, s));
+            wy -= toInt(fxMul(lx, s) + fxMul(ly, c));
+        }
+        int swipeScale = isGreatsword ? 500 : (isScythe ? 404 : 294); // ~1.95x (fills 32x32 dbl box without clipping), 1.58x, 1.15x
+        Gfx::g_renderer.drawTopItem(wx, wy, Assets::findItemIcon(f.icon), (int16_t)(sweepAng + rotOff), true, swipeScale);
+        for (int k = -2; k <= 2; k++) {
+            int16_t a = (int16_t)(f.angle + k * 1024);
+            Gfx::g_renderer.drawTopProj(sx + toInt(fxCos(a) * trailR), sy + toInt(fxSin(a) * trailR), (k == 0) ? 1 : 0);
+        }
+    } else {
+        // Default melee slash circle centered 16px in front of player (bare fists, Moonblade, Starcleaver, Echo Dagger, Honey Hammer)
+        int slashX = sx + toInt(fxCos(f.angle) * 16);
+        int slashY = sy + toInt(fxSin(f.angle) * 16);
+        bool isHeavy = (f.range >= 40);
+        int dur = isHeavy ? 220 : 150;
+        int elapsed = clampInt(dur - f.timerMs, 0, dur);
+        if (elapsed <= (dur * 3) / 4 || (s_frame & 1) == 0) {
+            int baseSc = isHeavy ? 341 : 222; // Phaser circle radius 20 / 13 (cell radius 15) -> x1.35
+            int sc = baseSc + (baseSc * 35 * elapsed) / (100 * dur);
+            Gfx::g_renderer.drawTopSlashCircle(slashX, slashY, sc, 0, true, f.color);
+        }
+    }
+}
+
+static void updateParticles(int dt) {
+    for (auto& pt : s_parts) {
+        if (!pt.active) continue;
+        pt.lifeMs -= warpDt(dt);
+        if (pt.lifeMs <= 0) { pt.active = false; continue; }
+        pt.xFx += warpVel(pt.vxFx);
+        pt.yFx += warpVel(pt.vyFx);
+    }
+}
+
 #include "game_net.inc"
 
 static void showFloorToast() {
@@ -1471,7 +1629,7 @@ static void handleMapInput() {
     }
 }
 
-static void handlePauseInput() {
+static bool handlePauseInput() { // true when the choice left this room (skip floor / quit)
     const int n = GameHud::pauseButtonCount(s_isTutorial);
     int chosen = -1;
     if (g_input.down & KEY_UP) { s_pauseCursor = (s_pauseCursor + n - 1) % n; g_audio.playSfx(SfxId::swing); redrawSubScreen(); }
@@ -1481,7 +1639,7 @@ static void handlePauseInput() {
         int rx, ry, rw, rh;
         if (GameHud::pauseButtonTouchRect(s_isTutorial, i, rx, ry, rw, rh) && g_input.touchInRect(rx, ry, rw, rh)) chosen = i;
     }
-    if (chosen < 0) return;
+    if (chosen < 0) return false;
     switch (GameHud::pauseButtonKind(s_isTutorial, chosen)) {
         case GameHud::PAUSE_BTN_RESUME:
             s_paused = false;
@@ -1497,14 +1655,28 @@ static void handlePauseInput() {
             s_paused = false;
             redrawSubScreen();
             advanceFloor();
-            break;
+            return true;
         default:
             s_paused = false;
             g_audio.stopAllGameplayLoops();
             g_audio.setMusicTrack(MusicTrack::menu);
             g_scenes.start(SceneId::menu);
-            break;
+            return true;
     }
+    return false;
+}
+
+// B closes the pause menu like it closes the shop / map
+static bool handlePauseMenu() {
+    if (g_input.attackDown()) {
+        s_paused = false;
+        s_attackLatch = true;
+        s_pauseCursor = 0;
+        redrawSubScreen();
+        return false;
+    }
+    if (g_input.held & KEY_B) s_attackLatch = true;
+    return handlePauseInput();
 }
 
 // Player body is 7x7 at offset (4.5, 9.5) in the centre-origin 16x24 frame: x in [px-3.5, px+3.5], y in [py-2.5, py+4.5]
@@ -1595,6 +1767,7 @@ static void updatePlayerMotion(RoomData& r) {
             consumeUse(s_player, cometIdx, 1);
             s_cometTrailActiveMs = 240;
             s_cometTrailAccumMs = 20;
+            netBroadcastItemFx("tiny_comet");
             redrawSubScreen();
         }
     }
@@ -1711,7 +1884,8 @@ static void gameSceneEnterImpl(bool tutorial, uint32_t seed, int levelIndex, boo
     g_save.discoverItem("heartdew_potion");
 
     auto cm = g_save.settings().cheatMode;
-    bool testerOn = (cm == CheatMode::tester || cm == CheatMode::immortal_tester);
+    // The TESTER cheat (empty inventory + test floor) is solo only, as on 3DS
+    bool testerOn = !multiplayer && (cm == CheatMode::tester || cm == CheatMode::immortal_tester);
     if (testerOn && !tutorial) {
         s_player.inventory[0] = InventoryItem{};
         s_player.inventory[1] = InventoryItem{};
@@ -1725,7 +1899,7 @@ static void gameSceneEnterImpl(bool tutorial, uint32_t seed, int levelIndex, boo
         generateTutorialFloor(s_floor, seed);
         initFloorWeather();
         enterRoom(s_floor.startGx, s_floor.startGy, 5, 5);
-    } else if (testerOn && !multiplayer) {
+    } else if (testerOn) {
         generateTestFloor(s_floor, seed);
         initFloorWeather();
         enterRoom(0, 2, 10, 25);
@@ -1759,7 +1933,7 @@ void gameSceneUpdate() {
     s_frame++;
     const int DT_MS = frameDtMs();
     s_fxClockMs += (uint32_t)warpDt(DT_MS);
-    if (s_paused) s_runStartFrame++; // the run timer does not advance while the pause menu is open
+    if (s_paused && !netActive()) s_runStartFrame++; // the run timer does not advance while single player is paused
     s_player.runElapsedMs = (s_frame - s_runStartFrame) * 50u / 3u;
 
     // Pause toggle (START / ESC): with an overlay (pause/shop/map) open it closes everything, otherwise it pauses
@@ -1771,37 +1945,40 @@ void gameSceneUpdate() {
             s_mapExpanded = false;
         } else {
             s_paused = true;
-            g_save.flushIfDirty(); // pausing is a safe moment for the slow SD / EEPROM write
-            // Held-weapon / ambient loops are only refreshed by the world update, which is skipped while paused
-            g_audio.setLaserActive(false);
-            g_audio.setFlamethrowerActive(false);
-            g_audio.setGrappleReelActive(false);
-            g_audio.updateAmbient(false, false);
+            if (!netActive()) {
+                g_save.flushIfDirty(); // pausing is a safe moment for the slow SD / EEPROM write
+                // Held-weapon / ambient loops are only refreshed by the world update, which is skipped while paused
+                g_audio.setLaserActive(false);
+                g_audio.setFlamethrowerActive(false);
+                g_audio.setGrappleReelActive(false);
+                g_audio.updateAmbient(false, false);
+            }
         }
         s_pauseCursor = 0;
         redrawSubScreen();
-        return;
+        if (!netActive()) return;
     }
 
-    if (s_paused) {
-        if (netActive()) netUpdate(DT_MS);
-        if (g_input.attackDown()) { // B closes the pause menu like it closes the shop / map
-            s_paused = false;
-            s_attackLatch = true;
-            s_pauseCursor = 0;
-            redrawSubScreen();
-            return;
+    // The pause menu freezes single player; online the game runs on and the player's buttons go to the menu
+    const bool menuOpen = s_paused;
+    if (menuOpen) {
+        if (handlePauseMenu() || !netActive()) return;
+        if (s_player.downed) { // or LEFT / RIGHT in the menu would also switch the spectated teammate
+            g_input.down = 0;
+            g_input.held = 0;
+            g_input.touchDown = false;
         }
-        if (g_input.held & KEY_B) s_attackLatch = true;
-        handlePauseInput();
-        return;
     }
 
-    // Shop / full map are overlays: the world keeps running but the player's own input is ignored
-    const bool overlay = s_shopOpen || s_mapExpanded || s_frame <= s_shopClosedFrame + 1;
+    if (netDownedFrame(DT_MS)) return;
+
+    // Menu / shop / full map are overlays: the world keeps running but the player's own input is ignored
+    const bool overlay = menuOpen || s_shopOpen || s_mapExpanded || s_frame <= s_shopClosedFrame + 1;
     if (overlay && (g_input.held & KEY_B)) s_attackLatch = true;
-    if (s_shopOpen) handleShopInput();
-    else if (s_mapExpanded) handleMapInput();
+    if (!menuOpen) {
+        if (s_shopOpen) handleShopInput();
+        else if (s_mapExpanded) handleMapInput();
+    }
     if (overlay) {
         g_input.down = 0;
         g_input.held = 0;
@@ -1844,7 +2021,7 @@ void gameSceneUpdate() {
             if (g_input.touchInRect(rx, ry, rw, rh)) dropActiveItem();
         }
     }
-    if (g_save.settings().cheatMode != CheatMode::off) {
+    if (!netActive() && g_save.settings().cheatMode != CheatMode::off) {
         int rx, ry, rw, rh;
         GameHud::skipTouchRect(rx, ry, rw, rh);
         if (g_input.touchInRect(rx, ry, rw, rh)) {
@@ -2040,7 +2217,7 @@ void gameSceneUpdate() {
         if (d.timerMs <= 0) {
             d.active = false;
             // The Decoy Plush blast hurts enemies and crates but must not open secret walls
-            triggerStarBomb(d.x, d.y, false);
+            triggerStarBomb(d.x, d.y, false, d.visual);
         }
     }
     for (int mIdx = 0; mIdx < MAX_METEORS; mIdx++) {
@@ -2059,12 +2236,12 @@ void gameSceneUpdate() {
                 triggerShake(120, 4);
                 spawnBurst(m.mx, m.my, 0xff6b35, 16);
                 spawnFireParticles(m.mx, m.my, 5);
-                for (int i = 0; i < rm.enemyCount; i++) {
+                for (int i = 0; i < rm.enemyCount && !m.visual; i++) {
                     if (rm.enemies[i].alive && iDistSq(rm.enemies[i].x - m.mx, rm.enemies[i].y - m.my) <= 44 * 44) {
                         damageEnemy(rm, rm.enemies[i], 6 * 4); // 6.0 dmg
                     }
                 }
-                {
+                if (!m.visual) {
                     int cIdx[16], cX[16], cY[16];
                     int nCrates = collectCrates(rm, cIdx, cX, cY);
                     for (int i = 0; i < nCrates; i++) {
@@ -2094,6 +2271,7 @@ void gameSceneUpdate() {
                     m.my = (int16_t)clampInt(toInt(s_player.yFx) + oy, 32, maxY);
                 }
                 m.fallMs = 260;
+                netBroadcastItemFx("meteor_whistle", m.mx, m.my);
             }
         }
     }
@@ -2115,8 +2293,8 @@ void gameSceneUpdate() {
             }
         }
     }
-    // Floor Weather (Level 1 rain, Level 2 gusts of wind, Level 6 acid rain): skipped in online mode for performance.
-    if (!netActive()) {
+    // Floor Weather (Level 1 rain, Level 2 gusts of wind, Level 6 acid rain): gusts slow and acid rain hurts, online too
+    {
         bool rainOn = worldUpdateWeather(warpDt(DT_MS));
         g_audio.updateAmbient(rainOn, s_hasBuzzingEnemy, isRoomAcidRainActive(s_player.gx, s_player.gy));
     }
@@ -2187,10 +2365,18 @@ void gameSceneUpdate() {
         }
         pr.lifeMs -= PROJ_DT;
         if (pr.lifeMs <= 0) {
-            if (pr.isBomb) detonateBombAt(r, toInt(pr.xFx), toInt(pr.yFx));
+            if (pr.visualOnly) {
+                if (pr.isBomb) triggerStarBomb(toInt(pr.xFx), toInt(pr.yFx), false, true);
+            }
+            else if (pr.isBomb) detonateBombAt(r, toInt(pr.xFx), toInt(pr.yFx));
             else if (!pr.fromPlayer && (pr.sporeBurst || pr.slimeSplatter)) enemyProjExpire(pr);
             else if (pr.bubbled) spawnBurst(toInt(pr.xFx), toInt(pr.yFx), 0x6ef3ff, 4);
+            else if (pr.healAmount) spawnPersistentFloorItem("syringe", toInt(pr.xFx), toInt(pr.yFx), 1); // missed: keep it
             pr.active = false;
+            continue;
+        }
+        if (pr.visualOnly) {
+            netUpdateVisualProjectile(pr, r);
             continue;
         }
         if (pr.netSynced) {
@@ -2205,6 +2391,7 @@ void gameSceneUpdate() {
     // Update enemies & check room clear (regular enemy AI lives in game_enemies.inc)
     int aliveCount = 0;
     if (netActive() && !netIsRoomAuthority()) {
+        bossFrameUpdate(r, PROJ_DT); // the Nyarlathotep summon plays here too
         aliveCount = netUpdateFollowerEnemies(r, PROJ_DT);
     } else {
         if (r.isTestRoom) updateTestRoomEnemies(r);
@@ -2298,13 +2485,7 @@ void gameSceneUpdate() {
     }
 
     // Update particles
-    for (auto& pt : s_parts) {
-        if (!pt.active) continue;
-        pt.lifeMs -= warpDt(DT_MS);
-        if (pt.lifeMs <= 0) { pt.active = false; continue; }
-        pt.xFx += warpVel(pt.vxFx);
-        pt.yFx += warpVel(pt.vyFx);
-    }
+    updateParticles(DT_MS);
 
     // Update interaction prompt (Phaser getPromptForActor)
     worldBuildPrompt(s_prompt, sizeof(s_prompt));
@@ -2380,6 +2561,8 @@ void gameSceneRender() {
     int roomH = r.heightTiles * TILE_SIZE;
     int px = toInt(s_player.xFx);
     int py = toInt(s_player.yFx);
+    int focusX = px, focusY = py;
+    netSpectateFocus(focusX, focusY);
 
     // Rooms that fit on screen are centred; larger rooms follow the player (GameScene: startFollow lerp 0.16,
     // bounds padded 64px horizontally / 18px vertically beyond the room)
@@ -2392,8 +2575,8 @@ void gameSceneRender() {
     const int roomKey = (s_player.gy << 8) | s_player.gx | (s_floor.levelIndex << 16);
     const bool camSnap = (roomKey != s_camRoomKey);
     s_camRoomKey = roomKey;
-    camAxis(roomW, 256, 64, px, s_camXQ8, camSnap);
-    camAxis(roomH, 192, 18, py, s_camYQ8, camSnap);
+    camAxis(roomW, 256, 64, focusX, s_camXQ8, camSnap);
+    camAxis(roomH, 192, 18, focusY, s_camYQ8, camSnap);
     int camX = s_camXQ8 >> 8;
     int camY = s_camYQ8 >> 8;
     if (s_shakeMs > 0 && s_shakeMag > 0) {
@@ -2431,11 +2614,15 @@ void gameSceneRender() {
     Gfx::g_renderer.setPlayerTintRgb(pTint);
     int sx = px - camX;
     int sy = py - camY;
-    Gfx::g_renderer.drawTopPlayer(sx, sy, s_player.animFrame, s_player.flipX, (s_playerHitFlashMs > 0), isGiant);
-    int rx = sx + toInt(fxCos(s_player.aimAngle) * 18);
-    int ry = sy + toInt(fxSin(s_player.aimAngle) * 18);
-    Gfx::g_renderer.drawTopReticle(rx, ry);
-    if (hasStatus(s_player, StatusId::starward)) Gfx::g_renderer.drawTopWardRing(sx, sy);
+    if (!(netActive() && s_spectating)) { // spectating another room: the body isn't in this one
+        Gfx::g_renderer.drawTopPlayer(sx, sy, s_player.downed ? 5 : s_player.animFrame, s_player.flipX, (s_playerHitFlashMs > 0), isGiant);
+        if (!s_player.downed) {
+            int rx = sx + toInt(fxCos(s_player.aimAngle) * 18);
+            int ry = sy + toInt(fxSin(s_player.aimAngle) * 18);
+            Gfx::g_renderer.drawTopReticle(rx, ry);
+        }
+        if (hasStatus(s_player, StatusId::starward)) Gfx::g_renderer.drawTopWardRing(sx, sy);
+    }
     if (s_chaosDiceMs > 0) {
         int elapsed = 420 - s_chaosDiceMs;
         int u = (elapsed * 256) / 420;
@@ -2503,45 +2690,11 @@ void gameSceneRender() {
         }
     }
 
-    if (s_beamActive) {
-        int dx = s_beamEndX - px;
-        int dy = s_beamEndY - py;
-        int dist = iSqrt32(dx * dx + dy * dy);
-        int16_t bAng = fxAtan2(toFx(dy), toFx(dx));
-        int steps = (dist + 9) / 10;
-        if (steps < 1) steps = 1;
-        for (int s = 1; s <= steps; s++) {
-            int bx = px + (dx * s) / steps - camX;
-            int by = py + (dy * s) / steps - camY;
-            Gfx::g_renderer.drawTopLaserSeg(bx, by, bAng);
-        }
-        Gfx::g_renderer.drawTopLaserFlare(s_beamEndX - camX, s_beamEndY - camY);
-    }
+    if (s_beamActive) wDrawLaser(px - camX, py - camY, s_beamEndX - camX, s_beamEndY - camY);
 
     renderWeaponFx(camX, camY, px, py);
 
-    if (s_echoWaveTimerMs > 0) {
-        // 3 staggered 45-deg sonic wave ripple arcs expanding 14px -> 88px over 480ms (Cubic.Out)
-        int elapsedAll = 660 - s_echoWaveTimerMs;
-        int ox = s_echoOriginX - camX;
-        int oy = s_echoOriginY - camY;
-        int sparkSpr = (int)(Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE);
-        int shardSpr = (int)(Assets::findProjSprite("proj_shard") - Assets::PROJ_BASE);
-        for (int ring = 0; ring < 3; ring++) {
-            int rt = elapsedAll - ring * 90;
-            if (rt < 0 || rt >= 480) continue;
-            int u = (rt * 256) / 480;
-            int inv = 256 - u;
-            int ease = 256 - (((inv * inv) >> 8) * inv) / 256; // Cubic.Out
-            int rad = 14 + (74 * ease) / 256;
-            for (int k = -4; k <= 4; k++) {
-                int16_t a = (int16_t)(s_echoAngle + k * 512); // +/- 22.5 deg (45 deg total arc)
-                int rx0 = ox + toInt(fxCos(a) * rad);
-                int ry0 = oy + toInt(fxSin(a) * rad);
-                Gfx::g_renderer.drawTopProj(rx0, ry0, (k & 1) ? sparkSpr : shardSpr, (int16_t)(a + BRAD_FULL / 4), true);
-            }
-        }
-    }
+    if (s_echoWaveTimerMs > 0) wDrawEchoWaves(s_echoOriginX - camX, s_echoOriginY - camY, s_echoAngle, 660 - s_echoWaveTimerMs);
 
     if (s_lanceMs > 0) {
         // Umbral Lance: the rotated lance icon with a violet glow and speed streaks behind it
@@ -2555,100 +2708,12 @@ void gameSceneRender() {
     }
 
     if (s_slashTimerMs > 0) {
-        if (s_slashAxeSlam) {
-            // Obsidian Axe: slams forward 8px -> 24px over first 110ms, then impact ring at 24px
-            int elapsed = 220 - s_slashTimerMs;
-            int dist = (elapsed < 110) ? (8 + (16 * elapsed) / 110) : 24;
-            int ax = sx + toInt(fxCos(s_slashAngle) * dist);
-            int ay = sy + toInt(fxSin(s_slashAngle) * dist);
-            if (s_slashWeaponIcon) {
-                Gfx::g_renderer.drawTopItem(ax, ay, Assets::findItemIcon(s_slashWeaponIcon), (int16_t)(s_slashAngle + 4096), true);
-            }
-            if (elapsed >= 110) {
-                int slamX = sx + toInt(fxCos(s_slashAngle) * 24);
-                int slamY = sy + toInt(fxSin(s_slashAngle) * 24);
-                for (int k = 0; k < 6; k++) {
-                    int16_t a = (int16_t)((k * BRAD_FULL) / 6);
-                    Gfx::g_renderer.drawTopProj(slamX + toInt(fxCos(a) * 14), slamY + toInt(fxSin(a) * 14), 1);
-                }
-            }
-        } else if (s_slashWhip || s_slashThrust) {
-            // Forward thrust / whip line: thin spark streak ending at exact range + weapon sprite thrusting out
-            int ext = (s_slashTimerMs > 90) ? (180 - s_slashTimerMs) : s_slashTimerMs;
-            if (s_slashThrust && s_slashWeaponIcon) {
-                bool isFork = (std::string_view(s_slashWeaponIcon) == "item_shadow_fork");
-                bool isNeedle = (std::string_view(s_slashWeaponIcon) == "item_frost_needle");
-                int maxThrust = std::min(s_slashRange, isFork ? 36 : (isNeedle ? 20 : 28));
-                if (maxThrust < 8) maxThrust = 8;
-                int curDist = 6 + ((maxThrust - 6) * ext) / 90;
-                int16_t pokeRot = (int16_t)(s_slashAngle + (isFork ? 8192 : 4096));
-                Gfx::g_renderer.drawTopItem(sx + toInt(fxCos(s_slashAngle) * curDist), sy + toInt(fxSin(s_slashAngle) * curDist),
-                                            Assets::findItemIcon(s_slashWeaponIcon), pokeRot, true);
-                int sparkSpr = (int)(Assets::findProjSprite("particle_spark") - Assets::PROJ_BASE);
-                for (int d = 8; d <= s_slashRange - 6; d += 6) {
-                    Gfx::g_renderer.drawTopProj(sx + toInt(fxCos(s_slashAngle) * d), sy + toInt(fxSin(s_slashAngle) * d), sparkSpr);
-                }
-            } else {
-                int sprIdx = s_slashWhip ? (int)(Assets::findProjSprite("proj_spore") - Assets::PROJ_BASE) : s_thrustSpr;
-                int maxDist = (s_slashRange * ext) / 90;
-                for (int d = 8; d <= maxDist; d += 8) {
-                    Gfx::g_renderer.drawTopProj(sx + toInt(fxCos(s_slashAngle) * d), sy + toInt(fxSin(s_slashAngle) * d), sprIdx, s_slashAngle, true);
-                }
-            }
-        } else if (s_slash360) {
-            // Lantern Flail: centered on player, radius 27px -> 36px over 150ms
-            int elapsed = clampInt(150 - s_slashTimerMs, 0, 150);
-            if (elapsed > 110 && (s_frame & 1)) { /* quick fade out */ }
-            else {
-                int baseSc = 460; // radius range*0.75 = 27px (large circle cell radius is 15px)
-                int sc = baseSc + (baseSc * 35 * elapsed) / (100 * 150);
-                Gfx::g_renderer.drawTopSlashCircle(sx, sy, sc, 0, true, s_slashColor24);
-            }
-        } else if (s_slashWeaponIcon) {
-            // Sweeping weapon sprite (crescent_katana, vine_scythe, frost_fang, astral_greatsword): 45-deg arc
-            bool isGreatsword = (std::string_view(s_slashWeaponIcon) == "item_astral_greatsword");
-            bool isScythe = (std::string_view(s_slashWeaponIcon) == "item_vine_scythe");
-            int dur = isGreatsword ? 145 : 105;
-            int elapsed = clampInt(dur - s_slashTimerMs, 0, dur);
-            int16_t sweepAng = (int16_t)(s_slashAngle - 2048 + (elapsed * 4096) / dur);
-            int16_t rotOff = isScythe ? 8192 : 4096;
-            int radialOff = isGreatsword ? 22 :             (isScythe ? 12 : 10);
-                        int trailR = isGreatsword ? 44 : (isScythe ? 35 : 21);
-            int wx = sx + toInt(fxCos(sweepAng) * radialOff);
-            int wy = sy + toInt(fxSin(sweepAng) * radialOff);
-            if (isScythe) {
-                // pivot is the handle base (6.5, 15) of the 16x16 sprite; the sprite rotates about its centre, so offset the centre to put the base on the radial-offset point
-                const fx32 c = fxCos((int16_t)(sweepAng + rotOff)), s = fxSin((int16_t)(sweepAng + rotOff));
-                const fx32 lx = -9696, ly = 45248; // (-1.5, 7) px * 404/256 in Q12
-                wx -= toInt(fxMul(lx, c) - fxMul(ly, s));
-                wy -= toInt(fxMul(lx, s) + fxMul(ly, c));
-            }
-            int swipeScale = isGreatsword ? 500 : (isScythe ? 404 : 294); // ~1.95x (fills 32x32 dbl box without clipping), 1.58x, 1.15x
-            Gfx::g_renderer.drawTopItem(wx, wy, Assets::findItemIcon(s_slashWeaponIcon), (int16_t)(sweepAng + rotOff), true, swipeScale);
-            for (int k = -2; k <= 2; k++) {
-                int16_t a = (int16_t)(s_slashAngle + k * 1024);
-                Gfx::g_renderer.drawTopProj(sx + toInt(fxCos(a) * trailR), sy + toInt(fxSin(a) * trailR), (k == 0) ? 1 : 0);
-            }
-        } else {
-            // Default melee slash circle centered 16px in front of player (bare fists, Moonblade, Starcleaver, Echo Dagger, Honey Hammer)
-            int slashX = sx + toInt(fxCos(s_slashAngle) * 16);
-            int slashY = sy + toInt(fxSin(s_slashAngle) * 16);
-            bool isHeavy = (s_slashRange >= 40);
-            int dur = isHeavy ? 220 : 150;
-            int elapsed = clampInt(dur - s_slashTimerMs, 0, dur);
-            if (elapsed <= (dur * 3) / 4 || (s_frame & 1) == 0) {
-                if (isHeavy) {
-                    int baseSc = 341; // Phaser circle radius 20 (cell radius 15) -> x1.35
-                    int sc = baseSc + (baseSc * 35 * elapsed) / (100 * dur);
-                    Gfx::g_renderer.drawTopSlashCircle(slashX, slashY, sc, 0, true, s_slashColor24);
-                } else {
-                    int baseSc = 222; // Phaser circle radius 13 -> x1.35
-                    int sc = baseSc + (baseSc * 35 * elapsed) / (100 * dur);
-                    Gfx::g_renderer.drawTopSlashCircle(slashX, slashY, sc, 0, true, s_slashColor24);
-                }
-            }
-        }
+        SlashFx lf;
+        lf.timerMs = s_slashTimerMs; lf.angle = s_slashAngle; lf.range = s_slashRange; lf.is360 = s_slash360; lf.whip = s_slashWhip;
+        lf.thrust = s_slashThrust; lf.axe = s_slashAxeSlam; lf.icon = s_slashWeaponIcon; lf.color = s_slashColor24; lf.thrustSpr = s_thrustSpr;
+        renderSlashFx(lf, sx, sy);
     }
+    netRenderRemoteSlashes(camX, camY);
 
     // Tiny Comet Damaging Trail Nodes (drawn beneath entities)
     int cometStarSpr = (int)(Assets::findProjSprite("particle_star") - Assets::PROJ_BASE);
@@ -2659,15 +2724,8 @@ void gameSceneRender() {
     }
 
     // Cloudbreaker Growing Tremor Circles (drawn beneath entities)
-    for (const auto& cb : s_cbSteps) {
-        if (!cb.active || cb.lifeMs <= 0) continue;
-        int t = 280 - cb.lifeMs;
-        int u = (t * 256) / 280;
-        int inv = 256 - u;
-        int ease = 256 - (inv * inv) / 256; // Quad.easeOut
-        int scale256 = 256 + (141 * ease) / 256; // 1.0x -> 1.55x
-        Gfx::g_renderer.drawTopTremorCircle(cb.x - camX, cb.y - camY, scale256);
-    }
+    for (const auto& cb : s_cbSteps) wDrawTremorStep(cb, camX, camY);
+    netRenderRemoteFx(camX, camY);
 
     // Falling Meteors & Impact Blazes (Meteor Whistle: Phaser-exact rocky meteor + diagonal trail + shadow/warning ring + 52px ground blaze)
     for (const auto& m : s_meteors) {
@@ -2845,8 +2903,8 @@ void gameSceneRender() {
 
     // Tutorial crates are drawn with the generic room crate pass below (lava moat / spikes by worldRenderHazardsAndSpikes)
     worldRenderHazardsAndSpikes(camX, camY);
-    // Props (lanterns/mushrooms) appear in every regular room; Level 7 has no mushrooms
-    if (roomHasProps(r)) {
+    // Props (lanterns/mushrooms) appear in every regular room; Level 7 has no mushrooms. Skipped online to save CPU and OAM slots.
+    if (!netActive() && roomHasProps(r)) {
         const auto& tpl = roomTemplate(r);
         int lanternSpr = Assets::findEnvSprite("prop_lantern");
         int mushSpr = Assets::findEnvSprite("prop_mushroom");
@@ -2863,8 +2921,8 @@ void gameSceneRender() {
     // Room Puzzle Sprites (game_world.inc)
     worldRenderPuzzle(camX, camY);
 
-    // Weather streaks are drawn last so they are the first sprites dropped when the 128-entry OAM fills up (disabled online)
-    if (!netActive()) {
+    // Weather streaks are drawn last so they are the first sprites dropped when the 128-entry OAM fills up
+    {
         bool isAcid = isRoomAcidRainActive(s_player.gx, s_player.gy);
         for (const auto& d : s_rainDrops) {
             if (!d.active) continue;
@@ -2877,12 +2935,13 @@ void gameSceneRender() {
     }
 
     // Must be submitted before endFrame(): sprites added afterwards are never sorted/uploaded and never hidden again
-    if (!netActive()) drawTimeWarpVignette();
+    drawTimeWarpVignette();
     Gfx::g_renderer.endFrame();
 
     // Top Screen Text HUD
     Gfx::clearText(false);
     GameHud::drawTopText(hudView);
+    netDrawSpectateBanner();
 
     // Puzzle plate numbers, tutorial / test-room labels (game_world.inc)
     {

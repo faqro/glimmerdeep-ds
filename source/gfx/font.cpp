@@ -59,6 +59,12 @@ static uint16_t* s_mainGfx = nullptr;
 static uint16_t* s_subGfx = nullptr;
 static int s_dynNext = TILE_DYN_BASE;
 
+// The dynamic tiles are composed here and uploaded with the text map in commitText(): writing VRAM directly changes
+// tiles the screen is still showing (labels are recomposed every frame while the camera scrolls), which garbles text.
+alignas(32) static uint16_t s_dynShadow[(TILE_DYN_END - TILE_DYN_BASE) * 16];
+static bool s_dynDirty = false;
+static inline uint16_t* dynTile(int tile) { return s_dynShadow + (tile - TILE_DYN_BASE) * 16; }
+
 // Replay cache for dynamically composed labels (see beginTextCache)
 struct MapWrite { uint16_t idx, val; };
 static constexpr int CACHE_MAX = 512;
@@ -204,6 +210,12 @@ void commitText() {
     if (!s_mainVram) return;
     DC_FlushRange(s_mainShadow, sizeof(s_mainShadow));
     DC_FlushRange(s_subShadow, sizeof(s_subShadow));
+    const uint32_t dynBytes = (uint32_t)(s_dynNext - TILE_DYN_BASE) * 32;
+    if (s_dynDirty && dynBytes) { // a zero-length DMA would transfer the maximum
+        DC_FlushRange(s_dynShadow, dynBytes);
+        dmaCopyHalfWords(3, s_dynShadow, s_mainGfx + TILE_DYN_BASE * 16, dynBytes);
+        s_dynDirty = false;
+    }
     dmaCopyHalfWords(3, s_mainShadow, s_mainVram, sizeof(s_mainShadow));
     dmaCopyHalfWords(3, s_subShadow, s_subVram, sizeof(s_subShadow));
 }
@@ -253,7 +265,7 @@ void drawEllipsePx(int cx, int cy, int rx, int ry, uint8_t fillIdx, uint8_t stro
     for (int ty = y0 >> 3; ty <= (y1 >> 3); ty++) {
         for (int tx = x0 >> 3; tx <= (x1 >> 3); tx++) {
             if (tx < 0 || tx >= 32 || ty < 0 || ty >= 24 || s_dynNext >= TILE_DYN_END) continue;
-            uint16_t* tile = s_mainGfx + s_dynNext * 16;
+            uint16_t* tile = dynTile(s_dynNext);
             for (int ly = 0; ly < 8; ly++) for (int lx = 0; lx < 8; lx++) putPix(tile, lx, ly, bgIdx);
             bool any = bgIdx != 0;
             for (int ly = 0; ly < 8; ly++) {
@@ -272,6 +284,7 @@ void drawEllipsePx(int cx, int cy, int rx, int ry, uint8_t fillIdx, uint8_t stro
             s_mainMap[ty * 32 + tx] = (uint16_t)s_dynNext | TILE_PALETTE((uint16_t)pal);
             recordWrite(ty * 32 + tx, s_mainMap[ty * 32 + tx]);
             s_dynNext++;
+            s_dynDirty = true;
         }
     }
 }
@@ -307,7 +320,7 @@ void drawTextPx(int px, int py, const char* text, TextColor color, int adv, uint
         if (ty < 0 || ty >= 24) continue;
         for (int tx = tx0; tx <= tx1; tx++) {
             if (tx < 0 || tx >= 32 || s_dynNext >= TILE_DYN_END) continue;
-            // 8 rows of 8 4bpp pixels (pixel x = nibble x), composed in registers and written to VRAM once
+            // 8 rows of 8 4bpp pixels (pixel x = nibble x), composed in registers and written once
             uint32_t row[8];
             bool any = bgIdx != 0;
             for (int ly = 0; ly < 8; ly++) row[ly] = (uint32_t)bgIdx * 0x11111111u;
@@ -335,11 +348,12 @@ void drawTextPx(int px, int py, const char* text, TextColor color, int adv, uint
                 }
             }
             if (!any) continue;
-            uint32_t* tile = (uint32_t*)(s_mainGfx + s_dynNext * 16);
+            uint32_t* tile = (uint32_t*)dynTile(s_dynNext);
             for (int ly = 0; ly < 8; ly++) tile[ly] = row[ly];
             s_mainMap[ty * 32 + tx] = (uint16_t)s_dynNext | TILE_PALETTE((uint16_t)color);
             recordWrite(ty * 32 + tx, s_mainMap[ty * 32 + tx]);
             s_dynNext++;
+            s_dynDirty = true;
         }
     }
 }

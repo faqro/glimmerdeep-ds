@@ -191,6 +191,7 @@ static bool tryOpenAdjacentSecretWall(int x, int y) {
     if (!isNearClosedSecretWall(x, y)) return false;
     RoomData& r = curRoom();
     r.secretRevealed = true;
+    netOnSecret(r, "wall");
     sfxUnlock();
     itemBurst(x, y, 0xffe066, 12);
     showToast("Secret passage opened!", Gfx::COL_YELLOW);
@@ -215,7 +216,7 @@ static bool useWanderingEyeWallBreak(int slotIdx) {
 
 // Shared blast for the Star Bomb and the Decoy Plush. A Decoy Plush blast passes opensSecretWalls = false,
 // so it damages enemies and crates but never opens a cracked secret wall.
-static void triggerStarBomb(int x, int y, bool opensSecretWalls) {
+static void triggerStarBomb(int x, int y, bool opensSecretWalls, bool visualOnly) {
     RoomData& r = curRoom();
     g_audio.playSfx(SfxId::explosion);
     triggerShake(180, 4);
@@ -230,6 +231,9 @@ static void triggerStarBomb(int x, int y, bool opensSecretWalls) {
     s_bombFx[slot].y = (int16_t)y;
     s_bombFx[slot].ageMs = 0;
     s_bombFx[slot].seed = s_frame * 2654435761u + (uint32_t)(x * 31 + y * 17);
+
+    // A teammate's bomb only shows here; their own game applies the damage and breaks the walls
+    if (visualOnly) return;
 
     for (int i = 0; i < r.enemyCount; i++) {
         if (r.enemies[i].alive && iDistSq(r.enemies[i].x - x, r.enemies[i].y - y) <= 68 * 68) {
@@ -312,6 +316,14 @@ static void useConsumable(int slotIdx) {
     int16_t orbSpr = (int16_t)(Assets::findProjSprite("proj_orb") - Assets::PROJ_BASE);
     char msg[64];
 
+    // Effects the other players see, sent as an `attack` event with the item id (the ones with positions send them below)
+    static constexpr const char* kSharedFx[] = { "heartdew_potion", "fairy_dust", "moonmilk", "starlight_brew", "starlight_flask", "everheart_elixir",
+                                                  "titan_shroom", "lucky_backpack", "gravity_jar", "chrono_hourglass", "decoy_plush", "pocket_watch",
+                                                  "firebreathing" };
+    for (const char* id : kSharedFx) {
+        if (cid == id) netBroadcastItemFx(item.id);
+    }
+
     if (cid == "heartdew_potion") {
         int heal = lunar ? 6 : 4;
         healPlayer(heal);
@@ -319,6 +331,17 @@ static void useConsumable(int slotIdx) {
         itemBurst(px, py, 0xff5d8f, 8);
         std::snprintf(msg, sizeof(msg), "+%d HP!", heal);
         showToast(msg, Gfx::COL_ROSE);
+    } else if (cid == "syringe" && netAllyInRoom()) {
+        // With a teammate in the room the syringe is thrown and heals whoever it hits (Phaser healsAlly shot)
+        const int16_t spr = (int16_t)(Assets::findItemIcon("item_syringe") - Assets::PROJ_BASE);
+        sfxShoot();
+        s_consumableShot = true;
+        spawnPlayerProj(s_player.aimAngle, 240, 0, 1400, 0, false, false, false, spr);
+        s_consumableShot = false;
+        for (auto& pr : s_projs) {
+            if (pr.active && !pr.visualOnly && pr.projSpriteIdx == spr) pr.healAmount = (int8_t)(lunar ? 5 : 3);
+        }
+        netBroadcastItemFx("syringe_shot");
     } else if (cid == "syringe") {
         int heal = lunar ? 5 : 3;
         healPlayer(heal);
@@ -375,11 +398,19 @@ static void useConsumable(int slotIdx) {
         }
         s_consumableShot = false;
     } else if (cid == "revive_totem") {
-        healPlayer(4);
-        sfxHeal();
+        if (netReviveAlly("revive_totem", 0, false)) {
+            showToast("Revived your teammate!", Gfx::COL_YELLOW);
+        } else {
+            healPlayer(4);
+            sfxHeal();
+        }
     } else if (cid == "necromancy_altar") {
-        healPlayer(6);
-        sfxHeal();
+        if (netReviveAlly("necromancy_altar", 0, true)) {
+            showToast("Necromancy Altar revived all allies!", Gfx::COL_VIOLET);
+        } else {
+            healPlayer(6);
+            sfxHeal();
+        }
     } else if (cid == "lucky_backpack") {
         auto isBladeStyle = [](Data::WeaponStyle st) {
             return st == Data::WeaponStyle::melee_arc || st == Data::WeaponStyle::heavy_sword ||
@@ -400,6 +431,8 @@ static void useConsumable(int slotIdx) {
         const char* grantedId = "heartdew_potion";
         if (hasClosedCrackedWall) {
             grantedId = "star_bomb";
+        } else if (netAnyAllyDown()) {
+            grantedId = "revive_totem";
         } else if (s_player.hp <= 4) {
             grantedId = "heartdew_potion";
         } else if (!hasBlade) {
@@ -439,6 +472,7 @@ static void useConsumable(int slotIdx) {
             if (itemPointSolid(r, cx, cy)) continue; // passes through interior walls, blocks and crates, lands only on open floor
             destX = cx; destY = cy;
         }
+        netBroadcastItemFx("blink_scroll", px, py, destX, destY);
         itemBurst(px, py, 0xc084fc, 10);
         s_player.xFx = toFx(destX);
         s_player.yFx = toFx(destY);
@@ -490,6 +524,7 @@ static void useConsumable(int slotIdx) {
             destX = cx; destY = cy;
             hookX = cx; hookY = cy;
         }
+        netBroadcastItemFx("grappling_hook", px, py, hookX, hookY, (bestIdx < 0 && wallHit) ? 1 : 0);
         s_grappleLineMs = 140;
         s_grappleX1 = px; s_grappleY1 = py;
         s_grappleX2 = hookX; s_grappleY2 = hookY;
@@ -518,8 +553,10 @@ static void useConsumable(int slotIdx) {
             int pull = std::max(0, std::min(54, d - 18));
             int nx = clampInt(e.x + toInt(fxCos(a) * pull), 22, std::max(22, roomW - 22));
             int ny = clampInt(e.y + toInt(fxSin(a) * pull), 22, std::max(22, roomH - 22));
-            if (!itemPointSolid(r, nx, ny)) placeEnemy(e, nx, ny);
+            const bool pulled = !itemPointSolid(r, nx, ny);
+            if (pulled) placeEnemy(e, nx, ny);
             if (e.slowMs < 3500) e.slowMs = 3500;
+            netEnemyMove(r, e, pulled ? nx : -1, pulled ? ny : -1);
         }
         showToast("Gravity Jar pulled foes in!", Gfx::COL_VIOLET);
     } else if (cid == "chaos_dice") {
@@ -527,6 +564,7 @@ static void useConsumable(int slotIdx) {
         s_chaosDiceX = px;
         s_chaosDiceY = py;
         int roll = itemRand(4);
+        if (roll != 3) netBroadcastItemFx("chaos_dice", px, py, -1, -1, roll);
         if (roll == 0) {
             int converted = 0;
             for (auto& pr : s_projs) {
@@ -572,6 +610,7 @@ static void useConsumable(int slotIdx) {
             }
             int tx = (targetIdx >= 0) ? r.enemies[targetIdx].x : clampInt(px + toInt(fxCos(s_player.aimAngle) * 44), 24, std::max(24, roomW - 24));
             int ty = (targetIdx >= 0) ? r.enemies[targetIdx].y : clampInt(py + toInt(fxSin(s_player.aimAngle) * 44), 24, std::max(24, roomH - 24));
+            netBroadcastItemFx("chaos_dice", px, py, tx, ty, 3);
             s_chaosBoltX = tx; s_chaosBoltY = ty;
             s_chaosBoltMs = 240;
             itemBurst(tx, ty, 0x6ef3ff, 14);
@@ -612,6 +651,7 @@ static void useConsumable(int slotIdx) {
                 e.timeFrozenMs = 5000;
             }
             itemBurst(e.x, e.y, 0x6ef3ff, 6);
+            netEnemyMove(r, e, -1, -1);
         }
         for (auto& pr : s_projs) {
             if (pr.active && !pr.fromPlayer) pr.frozenMs = 5000;
@@ -632,9 +672,11 @@ static void useConsumable(int slotIdx) {
             EnemySpawn& e = r.enemies[nearest];
             int tx = clampInt(e.x, 20, std::max(20, roomW - 20));
             int ty = clampInt(e.y, 20, std::max(20, roomH - 20));
+            netBroadcastItemFx("swap_orb", px, py, tx, ty);
             s_player.xFx = toFx(tx);
             s_player.yFx = toFx(ty);
             placeEnemy(e, px, py);
+            netEnemyMove(r, e, px, py);
             s_player.invulnMs = (int16_t)std::max((int)s_player.invulnMs, 450);
             itemBurst(tx, ty, 0x6ef3ff, 10);
             itemBurst(px, py, 0xf49ac1, 10);

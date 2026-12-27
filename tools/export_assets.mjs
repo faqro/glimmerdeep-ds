@@ -548,7 +548,8 @@ async function exportSprites() {
   // Player frames: 6 frames of 16x24, each a 16x32 tall box (2 cells) so one OAM entry / one affine matrix draws it
   const playerBase = 0;
   for (let f = 0; f < 6; f++) {
-    all16Entries.push({ key: 'player_lavender', id: `PLAYER_${f}`, sx: f * 16, sy: 0, sw: 16, sh: 24, box: 'tall' });
+    // Every player on DS wears the Indigo skin
+    all16Entries.push({ key: 'player_indigo', id: `PLAYER_${f}`, sx: f * 16, sy: 0, sw: 16, sh: 24, box: 'tall' });
   }
 
   // Enemies (all enemy_* + ally_skeleton, 2 frames each -> 16x16 cells)

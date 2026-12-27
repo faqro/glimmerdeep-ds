@@ -254,6 +254,7 @@ static void bossAddLoot(RoomData& r, LootKind kind, int x, int y, const char* it
     l.y = (int16_t)cy;
     l.itemId = itemId;
     l.amount = (int16_t)amount;
+    netTagLoot(r, slot);
 }
 
 static void bossShoot(int idx, const EnemySpawn& e, int16_t ang, int speed, int dmg, uint32_t color) {
@@ -1106,6 +1107,7 @@ static void bossFinishSummon(RoomData& r) {
         e.hp = (int16_t)(bd->hp * 4);
         e.maxHp = e.hp;
         enemyInitRuntime(e, i);
+        std::snprintf(e.uid, sizeof(e.uid), "boss"); // Phaser's uid, so co-op peers keep matching it
         g_save.discoverBoss(bd->id);
         break;
     }
@@ -1168,6 +1170,7 @@ static void bossFrameUpdate(RoomData& r, int dt) {
 
     if (r.type == RoomType::boss && r.nyarSummonPending && !s.summoning && !r.bossDefeated && px >= 68) {
         bossStartSummon(r);
+        netOnBossSummon(r);
     }
     if (s.summoning) {
         s.summonMs += dt;
@@ -1208,6 +1211,7 @@ static void bossOnDeath(RoomData& r, EnemySpawn& e) {
     bossAddLoot(r, LootKind::shard, ex - 16, ey, nullptr, scaleShardAmount(12));
     bossAddLoot(r, LootKind::item, ex + 16, ey, enemyRollItem(), 1);
     triggerArtifacts(Data::ArtifactTrigger::elite_kill);
+    netReviveLongestDownedOnBossDefeat();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1592,7 +1596,10 @@ static void bossDrawEffects(const RoomData& r, int camX, int camY) {
             int rad = p.radQ8 >> 8;
             bRing(p.x - camX, p.y - camY, rad, std::max(8, std::min(20, rad / 5)), 0xff47b6);
         }
-        if (s.tetherMs > 0) bLine(boss->x - camX, boss->y - camY, toInt(s_player.xFx) - camX, toInt(s_player.yFx) - camY, 10, 0xff47b6);
+        if (s.tetherMs > 0) {
+            const int tx = s_netFollowerView ? s_netTetherX : toInt(s_player.xFx), ty = s_netFollowerView ? s_netTetherY : toInt(s_player.yFx);
+            bLine(boss->x - camX, boss->y - camY, tx - camX, ty - camY, 10, 0xff47b6);
+        }
     }
 
     if (boss && bi == 6) {

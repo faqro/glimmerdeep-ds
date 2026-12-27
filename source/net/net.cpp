@@ -46,9 +46,6 @@ const char* const DEFAULT_MQTT[] = {
     "wss://broker.hivemq.com:8884/mqtt",
 };
 
-const char* const PALETTES[] = { "lavender", "cyan", "rose", "mint", "amber", "indigo", "coral", "ghost" };
-const uint32_t CLOAKS[] = { 0x9d7ce8, 0x4cc9f0, 0xf472b6, 0x34d399, 0xfbbf24, 0x6366f1, 0xfb7185, 0xcbd5e1 };
-
 std::string cleanName(const std::string& raw) {
     char out[16];
     sanitizeUsername(raw.c_str(), out, sizeof(out), "DS");
@@ -80,36 +77,7 @@ std::vector<std::string> splitWords(const std::string& s) {
     return out;
 }
 
-std::string pickRandomPalette(const std::vector<std::string>& used) {
-    std::vector<const char*> freeP;
-    for (const char* p : PALETTES) {
-        if (std::find(used.begin(), used.end(), p) == used.end()) freeP.push_back(p);
-    }
-    if (freeP.empty()) return PALETTES[std::rand() % 8];
-    return freeP[std::rand() % freeP.size()];
-}
-
 } // namespace
-
-int paletteCount() { return 8; }
-const char* paletteId(int i) { return PALETTES[((i % 8) + 8) % 8]; }
-int paletteIndex(const std::string& id) {
-    for (int i = 0; i < 8; i++) {
-        if (id == PALETTES[i]) return i;
-    }
-    return 0;
-}
-uint32_t paletteTint(const std::string& id) {
-    for (int i = 0; i < 8; i++) {
-        if (id != PALETTES[i]) continue;
-        const uint32_t c = CLOAKS[i];
-        const uint32_t r = (((c >> 16) & 255) + 255) / 2;
-        const uint32_t g = (((c >> 8) & 255) + 255) / 2;
-        const uint32_t b = ((c & 255) + 255) / 2;
-        return (r << 16) | (g << 8) | b;
-    }
-    return 0xFFFFFF;
-}
 
 uint32_t Session::freeHeapKb() {
     const struct mallinfo mi = mallinfo();
@@ -153,24 +121,19 @@ void Session::loadSettings() {
         if (eq == std::string::npos) continue;
         const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
         if (k == "name") settings_.name = cleanName(v);
-        else if (k == "palette") settings_.paletteId = v;
         else if (k == "backend") settings_.backend = v == "mqtt" ? Backend::mqtt : Backend::nostr;
         else if (k == "nostr_relays") settings_.nostrRelays = v;
         else if (k == "mqtt_brokers") settings_.mqttBrokers = v;
         else if (k == "verbose_log") settings_.verboseLog = v == "1";
     }
-    bool okPal = false;
-    for (const char* p : PALETTES) okPal = okPal || settings_.paletteId == p;
-    if (!okPal) settings_.paletteId = "lavender";
     backend = settings_.backend;
 }
 
 void Session::saveSettings() {
     mkdir(DIR_PATH, 0777);
     if (FILE* f = std::fopen(CFG_PATH, "wb")) {
-        std::fprintf(f, "name=%s\npalette=%s\nbackend=%s\nnostr_relays=%s\nmqtt_brokers=%s\nverbose_log=%d\n",
+        std::fprintf(f, "name=%s\nbackend=%s\nnostr_relays=%s\nmqtt_brokers=%s\nverbose_log=%d\n",
                      settings_.name.c_str(),
-                     settings_.paletteId.c_str(),
                      settings_.backend == Backend::mqtt ? "mqtt" : "nostr",
                      settings_.nostrRelays.c_str(),
                      settings_.mqttBrokers.c_str(),
@@ -288,6 +251,7 @@ void Session::teardownRoom() {
     relaysUp_ = 0;
     lite_.clear();
     pstateTakenAt_.clear();
+    attackTakenAt_.clear();
     minLag_.clear();
     viewGx_ = viewGy_ = viewLevel_ = -1;
     wsyncTakenAt_ = rsyncTakenAt_ = 0;
@@ -321,7 +285,6 @@ void Session::joinGame(const std::string& code) {
     disconnect();
     g_onlineActive = true;
     localName = cleanName(settings_.name);
-    localPaletteId = settings_.paletteId;
     backend = settings_.backend;
     mode = Mode::client;
     inviteCode = code;
@@ -427,7 +390,7 @@ void Session::connectRoom(const std::string& code) {
     me.peerId = localPeerId;
     me.uid = localUid;
     me.name = localName;
-    me.paletteId = localPaletteId;
+    me.paletteId = DS_PALETTE_ID;
     me.ready = false;
     me.isHost = false;
     me.noHost = true;
@@ -453,9 +416,8 @@ void Session::setupRoom() {
             dispatch(ch, j, ctx.peerId);
         });
     }
-    // The DS draws no remote attack animations; older peers also send state far faster than it can parse
-    act_[CH_ATTACK].setPayloadFilter([](const std::string&, const uint8_t*, size_t) { return false; });
-    for (int ch : { CH_PSTATE, CH_WSYNC, CH_RSYNC }) {
+    // Older peers send state and attacks far faster than the DS can parse
+    for (int ch : { CH_PSTATE, CH_WSYNC, CH_RSYNC, CH_ATTACK }) {
         act_[ch].setPayloadFilter([this, ch](const std::string& peer, const uint8_t* data, size_t len) {
             return wantPayload(ch, peer, data, len);
         });
@@ -518,7 +480,7 @@ bool Session::stale(const std::string& peer, std::string_view head) {
 }
 
 // Runs before a message is parsed. Lite messages are already trimmed and paced by their sender; from older peers, keep
-// about 8 pstates a second per peer, 7 rsyncs a second for the room on screen and 1 wsync a second.
+// about 8 pstates a second per peer, 7 rsyncs a second for the room on screen, 1 wsync a second and the room's attacks.
 bool Session::wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len) {
     const std::string_view head((const char*)data, std::min<size_t>(len, 96));
     if (head.rfind("{\"lite\":", 0) == 0) return ch == CH_WSYNC || !stale(peer, head); // a floor sync may be the only one
@@ -534,6 +496,13 @@ bool Session::wantPayload(int ch, const std::string& peer, const uint8_t* data, 
         if (!runActive || peekInt(head, "\"gx\":", viewGx_) != viewGx_ || peekInt(head, "\"gy\":", viewGy_) != viewGy_) return false;
         if (now - rsyncTakenAt_ < 140) return false;
         rsyncTakenAt_ = now;
+        return true;
+    }
+    if (ch == CH_ATTACK) {
+        if (!runActive || peekInt(head, "\"gx\":", viewGx_) != viewGx_ || peekInt(head, "\"gy\":", viewGy_) != viewGy_) return false;
+        int64_t& at = attackTakenAt_[peer];
+        if (now - at < 80) return false;
+        at = now;
         return true;
     }
     int64_t& at = pstateTakenAt_[peer];
@@ -573,7 +542,7 @@ void Session::sendFeed(int ch, const Json& data) {
     if (!room_ || !act_[ch].valid()) return;
     const Lite::Feed feed = ch == CH_PSTATE ? Lite::Feed::player
                             : ch == CH_RSYNC ? Lite::Feed::room
-                                             : Lite::Feed::none; // lite peers draw no remote attacks
+                                             : Lite::Feed::attack;
     const bool split = Lite::sendSplit(
         lite_, feed, act_[ch], data, players, localPeerId, directPeers_, nowMs(),
         [&](const std::string& to) { sendRelay(ch, data, to, localPeerId, ""); },
@@ -633,7 +602,6 @@ void Session::broadcastLobbySelf(bool ready) {
     LobbyPlayer* me = self();
     if (!me) return;
     me->name = localName;
-    me->paletteId = localPaletteId;
     me->ready = ready;
     me->isHost = false;
     me->noHost = true;
@@ -719,16 +687,6 @@ void Session::handleLobby(const Json& info, const std::string& from) {
     Lite::readCaps(info, full.caps);
     if (existing) *existing = full;
     else players.push_back(full);
-
-    // Non-host re-rolls skin on collision.
-    LobbyPlayer* me = self();
-    if (me && info.get("paletteId").asString("") == me->paletteId && (full.isHost || localPeerId > from)) {
-        std::vector<std::string> used;
-        for (auto& p : players) used.push_back(p.paletteId);
-        localPaletteId = pickRandomPalette(used);
-        me->paletteId = localPaletteId;
-        sendChannel(CH_LOBBY, lobbyJson(*me), "", true);
-    }
 
     if (isNew) {
         if (onPeerJoined) onPeerJoined(from, full);
@@ -826,6 +784,7 @@ void Session::handlePeerLeave(const std::string& peerId) {
     directPeers_.erase(peerId);
     lite_.forget(peerId);
     pstateTakenAt_.erase(peerId);
+    attackTakenAt_.erase(peerId);
     minLag_.erase(peerId);
     if (onPeerLeft) onPeerLeft(peerId, had ? &leavingCopy : nullptr);
 

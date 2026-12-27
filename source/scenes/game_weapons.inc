@@ -186,6 +186,8 @@ Projectile* wNewProj(fx32 x, fx32 y, int16_t ang, int speedPx, int dmgQ4, int16_
         pr = Projectile{};
         pr.active = true;
         pr.fromPlayer = true;
+        pr.visualOnly = s_netVisualProj;
+        pr.netOwner = s_netVisualProj ? s_netReplayOwner : 0;
         pr.xFx = x;
         pr.yFx = y;
         pr.vxFx = fxMul(fxCos(ang), spdFx);
@@ -274,6 +276,7 @@ void wQueueWhipPull(RoomData& r, int idx, int px, int py) {
     int tx = clampInt(e.x + toInt(fxCos(a) * pullDist), minX, std::max(minX, W - 22));
     int ty = clampInt(e.y + toInt(fxSin(a) * pullDist), 22, std::max(22, H - 22));
     s_whipPulls[idx] = { true, false, 75, 0, 0, 0, (int16_t)tx, (int16_t)ty };
+    netEnemyMove(r, e, tx, ty);
 }
 
 // Enemy shield orbs (Crystal Guardian) reflect player projectiles
@@ -322,6 +325,7 @@ void wProjSolidEffects(Projectile& pr, RoomData& r, fx32 prevX, fx32 prevY) {
         if (pr.slimeSplatter) spawnSlimeSplatter(toInt(prevX), toInt(prevY), false);
         spawnBurst(x, y, wProjColor(pr), 3);
     }
+    if (pr.healAmount) spawnPersistentFloorItem("syringe", toInt(prevX), toInt(prevY), 1); // missed: keep it
     if (pr.arrow) g_audio.playSfx(SfxId::arrow_hit);
     pr.active = false;
 }
@@ -415,6 +419,10 @@ ITCM_CODE void updatePlayerProjectile(Projectile& pr, RoomData& r) {
     }
 
     int px = toInt(pr.xFx), py = toInt(pr.yFx);
+    if (pr.healAmount) { // co-op syringe: passes over enemies and heals the first teammate
+        if (netSyringeHit(pr, pr.healAmount)) pr.active = false;
+        return;
+    }
     if (wShieldReflect(pr, r)) return;
 
     // Bubble shots trap enemy bullets
@@ -511,22 +519,26 @@ ITCM_CODE void updatePlayerProjectile(Projectile& pr, RoomData& r) {
 }
 
 // --- melee ---------------------------------------------------------------------------------------
+void wCloudbreakerLayout(const RoomData& r, int px, int py, int16_t ang, CloudbreakerStep* out, int maxSteps) {
+    fx32 c = fxCos(ang), s = fxSin(ang);
+    int slot = 0;
+    for (int step = 1; step <= 9 && slot < maxSteps; step++) {
+        int sx = px + toInt(c * (step * 16));
+        int sy = py + toInt(s * (step * 16));
+        int W = r.widthTiles * TILE_SIZE, H = r.heightTiles * TILE_SIZE;
+        if (sx < 17 || sx > W - 17 || sy < 17 || sy > H - 17) break;
+        if (wSolidMargin(r, sx, sy, 1)) break;
+        out[slot++] = { true, (int16_t)((step - 1) * 28), 0, (int16_t)sx, (int16_t)sy };
+    }
+}
+
 void wCloudbreakerStart(RoomData& r, int px, int py, int16_t ang, bool alreadyConsumed) {
     g_audio.playSfx(SfxId::floor_slam);
     triggerShake(110, 2);
     s_cbHitMask = 0;
     s_cbConsumed = alreadyConsumed;
     for (auto& cb : s_cbSteps) cb.active = false;
-    fx32 c = fxCos(ang), s = fxSin(ang);
-    int slot = 0;
-    for (int step = 1; step <= 9 && slot < MAX_CB_STEPS; step++) {
-        int sx = px + toInt(c * (step * 16));
-        int sy = py + toInt(s * (step * 16));
-        int W = r.widthTiles * TILE_SIZE, H = r.heightTiles * TILE_SIZE;
-        if (sx < 17 || sx > W - 17 || sy < 17 || sy > H - 17) break;
-        if (wSolidMargin(r, sx, sy, 1)) break;
-        s_cbSteps[slot++] = { true, (int16_t)((step - 1) * 28), 0, (int16_t)sx, (int16_t)sy };
-    }
+    wCloudbreakerLayout(r, px, py, ang, s_cbSteps, MAX_CB_STEPS);
 }
 
 // Called when a tremor step triggers: 2 dmg to foes in reach, first hit consumes a use
@@ -1053,6 +1065,7 @@ void wUpdateHeldWeapons(RoomData& r) {
 
     if (w && holding && w->style == WStyle::beam_prism) {
         s_beamActive = true;
+        netBroadcastHeldAttack(W_DT);
         if (s_beamDamageTickMs == 0) g_audio.playSfx(SfxId::laser_powerup);
         fx32 c = fxCos(s_player.aimAngle), s = fxSin(s_player.aimAngle);
         s_beamEndX = px + toInt(c * w->range);
@@ -1114,6 +1127,7 @@ void wUpdateHeldWeapons(RoomData& r) {
         }
     } else if (w && holding && w->style == WStyle::flamethrower) {
         flameOn = true;
+        netBroadcastHeldAttack(W_DT);
         fx32 c = fxCos(s_player.aimAngle), s = fxSin(s_player.aimAngle);
         int maxReach = wRayReach(r, px, py, c, s, w->range, 4);
         s_flameFxAccumMs += W_DT;
@@ -1199,6 +1213,60 @@ void wRenderBolt(const WBolt& b, int camX, int camY, int& budget) {
     }
 }
 
+// Haunter's Eye laser between two screen points
+void wDrawLaser(int x0, int y0, int x1, int y1) {
+    const int dx = x1 - x0, dy = y1 - y0;
+    const int16_t ang = fxAtan2(toFx(dy), toFx(dx));
+    const int steps = std::max(1, (iSqrt32(dx * dx + dy * dy) + 9) / 10);
+    for (int s = 1; s <= steps; s++) Gfx::g_renderer.drawTopLaserSeg(x0 + (dx * s) / steps, y0 + (dy * s) / steps, ang);
+    Gfx::g_renderer.drawTopLaserFlare(x1, y1);
+}
+
+// Echo Dagger: 3 staggered 45-deg sonic wave ripple arcs expanding 14px -> 88px over 480ms (Cubic.Out)
+void wDrawEchoWaves(int ox, int oy, int16_t angle, int elapsedAll) {
+    const int sparkSpr = wProjSpr("particle_spark");
+    const int shardSpr = wProjSpr("proj_shard");
+    for (int ring = 0; ring < 3; ring++) {
+        int rt = elapsedAll - ring * 90;
+        if (rt < 0 || rt >= 480) continue;
+        int u = (rt * 256) / 480;
+        int inv = 256 - u;
+        int ease = 256 - (((inv * inv) >> 8) * inv) / 256; // Cubic.Out
+        int rad = 14 + (74 * ease) / 256;
+        for (int k = -4; k <= 4; k++) {
+            int16_t a = (int16_t)(angle + k * 512); // +/- 22.5 deg (45 deg total arc)
+            int rx0 = ox + toInt(fxCos(a) * rad);
+            int ry0 = oy + toInt(fxSin(a) * rad);
+            Gfx::g_renderer.drawTopProj(rx0, ry0, (k & 1) ? sparkSpr : shardSpr, (int16_t)(a + BRAD_FULL / 4), true);
+        }
+    }
+}
+
+// Cloudbreaker growing tremor circle (drawn beneath entities)
+void wDrawTremorStep(const CloudbreakerStep& cb, int camX, int camY) {
+    if (!cb.active || cb.lifeMs <= 0) return;
+    int t = 280 - cb.lifeMs;
+    int u = (t * 256) / 280;
+    int inv = 256 - u;
+    int ease = 256 - (inv * inv) / 256; // Quad.easeOut
+    int scale256 = 256 + (141 * ease) / 256; // 1.0x -> 1.55x
+    Gfx::g_renderer.drawTopTremorCircle(cb.x - camX, cb.y - camY, scale256);
+}
+
+// Prism wand beam from (px, py): a faint aim line while charging, then the laser
+void wDrawPrism(const PrismBeam& b, int px, int py, int camX, int camY) {
+    RoomData& rm = curRoom();
+    fx32 c = fxCos(b.angle), s = fxSin(b.angle);
+    int len = wRayReach(rm, px, py, c, s, b.range, 3);
+    bool charging = b.chargeMs > 0;
+    int step = charging ? 24 : 12;
+    int spr = wProjSpr(charging ? "particle_spark" : "proj_shard");
+    for (int d = 8; d <= len; d += step) {
+        Gfx::g_renderer.drawTopProj(px + toInt(c * d) - camX, py + toInt(s * d) - camY, spr, b.angle, !charging, 1);
+    }
+    if (charging) Gfx::g_renderer.drawTopProj(px + toInt(c * 8) - camX, py + toInt(s * 8) - camY, wProjSpr("particle_star"), 0, false, 1, (b.chargeMs > 250));
+}
+
 void renderWeaponFx(int camX, int camY, int px, int py) {
     int budget = 60;
     for (const auto& b : s_wBolts) {
@@ -1226,17 +1294,7 @@ void renderWeaponFx(int camX, int camY, int px, int py) {
         }
     }
     for (const auto& b : s_prisms) {
-        if (!b.active) continue;
-        RoomData& rm = curRoom();
-        fx32 c = fxCos(b.angle), s = fxSin(b.angle);
-        int len = wRayReach(rm, px, py, c, s, b.range, 3);
-        bool charging = b.chargeMs > 0;
-        int step = charging ? 24 : 12;
-        int spr = wProjSpr(charging ? "particle_spark" : "proj_shard");
-        for (int d = 8; d <= len; d += step) {
-            Gfx::g_renderer.drawTopProj(px + toInt(c * d) - camX, py + toInt(s * d) - camY, spr, b.angle, !charging, 1);
-        }
-        if (charging) Gfx::g_renderer.drawTopProj(px + toInt(c * 8) - camX, py + toInt(s * 8) - camY, wProjSpr("particle_star"), 0, false, 1, (b.chargeMs > 250));
+        if (b.active) wDrawPrism(b, px, py, camX, camY);
     }
 }
 } // namespace

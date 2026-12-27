@@ -21,8 +21,8 @@ using Net::g_net;
 // and restores full-quality audio.
 namespace {
 
-constexpr int ROW_JOIN = 0, ROW_NAME = 1, ROW_SKIN = 2, ROW_NET = 3, ROW_WIFI = 4, ROW_BACK = 5, ROW_COUNT = 6;
-constexpr int BTN_TX = 3, BTN_W = 26, BTN_TY0 = 2, BTN_STEP = 3;
+constexpr int ROW_JOIN = 0, ROW_NAME = 1, ROW_NET = 2, ROW_WIFI = 3, ROW_BACK = 4, ROW_COUNT = 5;
+constexpr int BTN_TX = 3, BTN_W = 26, BTN_TY0 = 4, BTN_STEP = 3;
 int s_focus = 0;
 char s_status[48] = "";
 bool s_settingsLoaded = false;
@@ -35,7 +35,6 @@ void label(int row, char* out, size_t n) {
     switch (row) {
         case ROW_JOIN: std::snprintf(out, n, "JOIN CO-OP"); break;
         case ROW_NAME: std::snprintf(out, n, "NAME: %s", st.name.c_str()); break;
-        case ROW_SKIN: std::snprintf(out, n, "SKIN: %s", st.paletteId.c_str()); break;
         case ROW_NET:  std::snprintf(out, n, "NET: %s", st.backend == Net::Backend::mqtt ? "MQTT" : "NOSTR"); break;
         case ROW_WIFI: std::snprintf(out, n, "WI-FI: %s", WifiSetup::statusText()); break;
         default:       std::snprintf(out, n, "BACK"); break;
@@ -120,11 +119,6 @@ void activate(int row) {
             redraw();
             break;
         }
-        case ROW_SKIN:
-            st.paletteId = Net::paletteId(Net::paletteIndex(st.paletteId) + 1);
-            g_net.saveSettings();
-            redraw();
-            break;
         case ROW_NET:
             st.backend = st.backend == Net::Backend::mqtt ? Net::Backend::nostr : Net::Backend::mqtt;
             g_net.saveSettings();
@@ -167,14 +161,7 @@ void coopSceneUpdate() {
         s_focus = (s_focus + 1) % ROW_COUNT;
         redraw();
     } else if (g_input.down & (KEY_LEFT | KEY_RIGHT)) {
-        auto& st = g_net.settings();
-        if (s_focus == ROW_SKIN) {
-            st.paletteId = Net::paletteId(Net::paletteIndex(st.paletteId) + ((g_input.down & KEY_LEFT) ? -1 : 1));
-            g_net.saveSettings();
-            redraw();
-        } else if (s_focus == ROW_NET) {
-            activate(ROW_NET);
-        }
+        if (s_focus == ROW_NET) activate(ROW_NET);
     } else if (g_input.interactDown()) {
         activate(s_focus);
         return;
@@ -193,9 +180,7 @@ void coopSceneUpdate() {
 
 void coopSceneRender() {
     Gfx::g_renderer.beginFrame();
-    Gfx::g_renderer.setPlayerTintRgb(Net::paletteTint(g_net.settings().paletteId));
     Gfx::g_renderer.drawTopPlayer(128, 16, ((int)(s_animFrame / 22)) & 1, false, false);
-    Gfx::g_renderer.setPlayerTintRgb(0);
     Gfx::g_renderer.endFrame();
 }
 
@@ -362,11 +347,9 @@ void lobbySceneUpdate() {
 void lobbySceneRender() {
     Gfx::g_renderer.beginFrame();
     int row = 6;
-    for (const auto& p : g_net.players) {
-        Gfx::g_renderer.setPlayerTintRgb(Net::paletteTint(p.paletteId));
+    for (size_t i = 0; i < g_net.players.size(); i++) {
         Gfx::g_renderer.drawTopPlayer(28, row * 8 + 8, ((int)(s_animFrame / 22)) & 1, false, false);
         row += 3;
     }
-    Gfx::g_renderer.setPlayerTintRgb(0);
     Gfx::g_renderer.endFrame();
 }

@@ -50,16 +50,12 @@ struct LobbyPlayer {
     Lite::Caps caps;
 };
 
-// Skins (PLAYER_PALETTES in data/palettes.ts)
-int paletteCount();
-const char* paletteId(int i);
-int paletteIndex(const std::string& id);
-uint32_t paletteTint(const std::string& id);
+// No skin choice on DS: the local player is sent as this skin, and everyone is drawn with its art
+inline constexpr const char* DS_PALETTE_ID = "indigo";
 
 // Persistent multiplayer settings (fat:/wiistero/net.cfg)
 struct Settings {
     std::string name = "DS";
-    std::string paletteId = "lavender";
     Backend backend = Backend::nostr;
     std::string nostrRelays; // optional space/comma-separated wss:// overrides
     std::string mqttBrokers;
@@ -74,7 +70,6 @@ public:
     std::string localPeerId = "local";
     std::string localUid;
     std::string localName = "DS";
-    std::string localPaletteId = "lavender";
     int64_t localJoinedAt = NO_HOST_JOINED_AT;
     std::vector<LobbyPlayer> players;
     std::string connectionError;
@@ -163,6 +158,7 @@ private:
     int viewGx_ = -1, viewGy_ = -1, viewLevel_ = -1;
     int64_t wsyncTakenAt_ = 0, rsyncTakenAt_ = 0;
     std::map<std::string, int64_t> pstateTakenAt_;
+    std::map<std::string, int64_t> attackTakenAt_;
     std::map<std::string, int64_t> minLag_; // per peer: our clock minus theirs, for the freshest message so far
     bool stale(const std::string& peer, std::string_view head);
     bool wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len);

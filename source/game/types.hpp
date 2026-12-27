@@ -325,6 +325,9 @@ struct Projectile {
     int32_t netTxFx = 0;
     int32_t netTyFx = 0;
     bool netSynced = false;
+    bool visualOnly = false; // a teammate's shot: drawn only, their game applies its damage
+    uint32_t netOwner = 0;   // hash of that teammate's peer id
+    int8_t healAmount = 0;   // co-op syringe: heals the first teammate it reaches
 };
 
 struct Particle {

@@ -44,6 +44,7 @@ static int s_wSpikeCount = 0;
 static int s_spikePinnedMs = 0;
 
 static int s_plateCooldownMs = 0;
+static int s_plateHeld = -1;
 static int s_blockPushCooldownMs = 0;
 struct BlockAnim { int16_t fromX, fromY; int16_t ms; };
 static BlockAnim s_blockAnim[3];
@@ -128,9 +129,12 @@ static void worldSpawnLoot(LootKind kind, int x, int y, const char* itemId, int 
     ls.collected = false;
     ls.bonusItemId = nullptr;
     for (int i = 0; i < r.lootCount; i++) {
-        if (r.loot[i].collected && r.loot[i].kind != LootKind::chest) { r.loot[i] = ls; return; }
+        if (r.loot[i].collected && r.loot[i].kind != LootKind::chest) { r.loot[i] = ls; netTagLoot(r, i); return; }
     }
-    if (r.lootCount < MAX_ROOM_LOOT) r.loot[r.lootCount++] = ls;
+    if (r.lootCount < MAX_ROOM_LOOT) {
+        r.loot[r.lootCount++] = ls;
+        netTagLoot(r, r.lootCount - 1);
+    }
 }
 
 static void worldSpawnRandomItem(int x, int y) {
@@ -174,6 +178,7 @@ static void worldOnEnterRoom() {
     s_wSpikeCount = 0;
     s_spikePinnedMs = 0;
     s_plateCooldownMs = 0;
+    s_plateHeld = -1;
     s_blockPushCooldownMs = 0;
     s_simonPlaying = false;
     s_simonElapsedMs = 0;
@@ -228,12 +233,17 @@ static void onRoomCleared() {
     redrawSubScreen();
 }
 
-static void solvePuzzle(RoomData& r, const char* message) {
+// Shared by the local solver and a teammate's "puzzle" message. Online only the host spawns the reward, and the DS is never
+// the host.
+static void markPuzzleSolved(RoomData& r, const char* message) {
     if (r.puzzleSolved) return;
     r.puzzleSolved = true;
     r.cleared = true;
-    g_audio.playSfx(SfxId::puzzle_success);
-    worldToast(message);
+    if (&r == &curRoom()) {
+        g_audio.playSfx(SfxId::puzzle_success);
+        worldToast(message);
+    }
+    if (netActive()) return;
     SeededRandom rng = makeWorldRng();
     if (r.type == RoomType::secret) {
         worldSpawnLoot(LootKind::chest, 88, 88, rollSecretChestItemId(rng), 0);
@@ -243,6 +253,12 @@ static void solvePuzzle(RoomData& r, const char* message) {
         const char* itemId = (s_isTutorial && r.tutorialStep == 6) ? "star_bomb" : rollRandomItemId(rng, true);
         worldSpawnLoot(LootKind::item, 88, 88, itemId, 0);
     }
+}
+
+static void solvePuzzle(RoomData& r, const char* message) {
+    if (r.puzzleSolved) return;
+    netOnPuzzle(r, "solved", 0);
+    markPuzzleSolved(r, message);
 }
 
 static void worldBuyShopItem(int idx) {
@@ -408,14 +424,35 @@ static void updatePuzzleBlocks(RoomData& r) {
 // ---------------------------------------------------------------------------------------------
 // Pressure plates
 // ---------------------------------------------------------------------------------------------
+static int plateAt(const PuzzleLayout& p, int px, int py) {
+    for (int i = 0; i < p.plateCount; i++) {
+        if (iDistSq(px - (p.plates[i].tx * 16 + 8), py - (p.plates[i].ty * 16 + 8)) < 12 * 12) return i;
+    }
+    return -1;
+}
+
+static int plateMask(const PuzzleLayout& p) {
+    int mask = 0;
+    for (int i = 0; i < p.plateCount; i++) if (p.plates[i].activated) mask |= 1 << (p.plates[i].order - 1);
+    return mask;
+}
+
+static int lightMask(const PuzzleLayout& p) {
+    int mask = 0;
+    for (int i = 0; i < p.lightCount; i++) if (p.lights[i].lit) mask |= 1 << (p.lights[i].gy * 3 + p.lights[i].gx);
+    return mask;
+}
+
 static void updatePuzzlePlates(RoomData& r) {
     if ((r.type != RoomType::puzzle && r.type != RoomType::secret) || r.puzzleSolved || s_plateCooldownMs > 0) return;
     if (r.puzzleKind != PuzzleKind::plates) return;
     PuzzleLayout& p = r.puzzle;
     int px = toInt(s_player.xFx), py = toInt(s_player.yFx);
+    // A teammate reset the plates under this player: ignore that plate until they step off it
+    if (s_plateHeld >= 0 && plateAt(p, px, py) != s_plateHeld) s_plateHeld = -1;
     for (int i = 0; i < p.plateCount; i++) {
         PuzzlePlate& pl = p.plates[i];
-        if (iDistSq(px - (pl.tx * 16 + 8), py - (pl.ty * 16 + 8)) >= 12 * 12) continue;
+        if (i == s_plateHeld || iDistSq(px - (pl.tx * 16 + 8), py - (pl.ty * 16 + 8)) >= 12 * 12) continue;
         if (pl.activated) continue;
         int nextOrder = 1;
         for (int j = 0; j < p.plateCount; j++) if (p.plates[j].activated) nextOrder++;
@@ -423,6 +460,7 @@ static void updatePuzzlePlates(RoomData& r) {
         if (pl.order == nextOrder) {
             pl.activated = true;
             g_audio.playSfx(SfxId::pickup);
+            netOnPuzzle(r, "plates", plateMask(p));
             bool all = true;
             for (int j = 0; j < p.plateCount; j++) if (!p.plates[j].activated) all = false;
             if (all) solvePuzzle(r, "Puzzle solved!");
@@ -432,6 +470,9 @@ static void updatePuzzlePlates(RoomData& r) {
             char msg[48];
             std::snprintf(msg, sizeof(msg), "Wrong order! Step 1 -> ... -> %d", p.plateCount);
             worldToast(msg, 9);
+            // Online, a player left standing there mustn't keep resetting everyone's progress
+            if (netActive()) s_plateHeld = i;
+            netOnPuzzle(r, "plates", 0);
         }
         break;
     }
@@ -561,6 +602,8 @@ static bool worldInteract() {
             worldHealParticles(sx, sy, 0xff5d8f, 10);
             char msg[40];
             std::snprintf(msg, sizeof(msg), "Shrine restored +%d HP!", heal);
+            // A shrine also revives the teammate who has been down the longest (Phaser)
+            if (netReviveAlly("revive_totem", -1, false)) std::snprintf(msg, sizeof(msg), "Shrine +%d HP & teammate revived!", heal);
             worldToast(msg, 8);
             return true;
         }
@@ -581,6 +624,7 @@ static bool worldInteract() {
     // 6. Exit Portal (spawned once the boss is defeated, room center)
     if (r.type == RoomType::boss && r.bossDefeated) {
         if (iDistSq(px - worldRoomCenterX(r), py - worldRoomCenterY(r)) < 32 * 32) {
+            if (!netHostMayAdvance()) return true;
             g_audio.playSfx(SfxId::unlock);
             advanceFloor();
             return true;
@@ -593,6 +637,20 @@ static bool worldInteract() {
         if (hp.used) continue;
         int hx = hp.tx * TILE_SIZE + 16, hy = hp.ty * TILE_SIZE + 16;
         if (iDistSq(px - hx, py - hy) < 32 * 32) {
+            if (netActive()) {
+                // Online the pillar revives a downed teammate (Phaser), it doesn't heal
+                if (!netReviveAlly("revive_totem", 0, false)) {
+                    worldToast("No downed allies to revive!", 1);
+                    return true;
+                }
+                hp.used = true;
+                netOnPillarUsed(r, i);
+                buildRoomTilemap();
+                worldHealParticles(hx, hy, 0xffe066, 12);
+                worldHealParticles(hx, hy, 0x94a3b8, 8);
+                worldToast("Pillar revived your teammate!", 8);
+                return true;
+            }
             if (playerAtFullHp()) {
                 worldToast("Already at full HP!", 1);
                 return true;
@@ -618,6 +676,7 @@ static bool worldInteract() {
             PuzzleMirror& m = pz.mirrors[i];
             if (iDistSq(px - (m.tx * 16 + 8), py - (m.ty * 16 + 8)) < 24 * 24) {
                 m.slash = !m.slash;
+                netOnMirrorTurned(r, i);
                 g_audio.playSfx(SfxId::pickup);
                 updateMirrorBeam(r, true);
                 return true;
@@ -642,6 +701,7 @@ static bool worldInteract() {
                     if (d <= 1) pz.lights[j].lit = !pz.lights[j].lit;
                 }
                 g_audio.playSfx(SfxId::pickup);
+                netOnPuzzle(r, "lights", lightMask(pz));
                 bool all = true;
                 for (int j = 0; j < pz.lightCount; j++) if (!pz.lights[j].lit) all = false;
                 if (all) solvePuzzle(r, "Runes aligned! Secret unlocked!");
@@ -653,6 +713,7 @@ static bool worldInteract() {
     // 6e. Arcane Memory (Simon) runes
     if (r.puzzleKind == PuzzleKind::memory_simon && pz.simonLen > 0 && !s_simonPlaying) {
         if (iDistSq(px - (5 * 16 + 8), py - (5 * 16 + 8)) < 20 * 20) {
+            netOnPuzzle(r, "simon_play", 0);
             playSimonSequence(r);
             return true;
         }
@@ -661,6 +722,7 @@ static bool worldInteract() {
                 s_simonRuneLitMs[i] = 220;
                 if (pz.simonSeq[pz.simonProgress] == i) {
                     pz.simonProgress++;
+                    netOnPuzzle(r, "simon", pz.simonProgress);
                     g_audio.playSfx(SfxId::pickup);
                     spawnBurst(kSimonRuneTx[i] * 16 + 8, kSimonRuneTy[i] * 16 + 8, kSimonRuneColor[i], 6);
                     if (pz.simonProgress >= pz.simonLen) {
@@ -672,6 +734,7 @@ static bool worldInteract() {
                     }
                 } else {
                     pz.simonProgress = 0;
+                    netOnPuzzle(r, "simon", 0);
                     g_audio.playSfx(SfxId::hit);
                     worldToast("Wrong rune! Center [A] to replay", 9);
                 }
@@ -969,26 +1032,34 @@ static bool worldUpdateWeather(int dt) {
     if (showRain) {
         auto pickTargetY = [&]() { return (wRand() % 100 < 55) ? wRange(22, h - 18) : h + 10; };
         int vyPxS = isAcidRain ? 185 : 165;
-        for (int i = 0; i < RAIN_DROPS_ACTIVE; i++) {
-            RainDrop& d = s_rainDrops[i];
-            if (!d.active) {
-                int ty = pickTargetY();
-                d.active = true;
-                d.targetY = (int16_t)ty;
-                d.xFx = toFx(wRange(0, w));
-                d.yFx = toFx(wRange(-12, std::min(h, ty)));
+        // Online: half the drops, moved every 4th frame (every 2nd drawn frame, as online draws at 30 Hz)
+        const bool online = netActive();
+        const int drops = online ? RAIN_DROPS_ACTIVE / 2 : RAIN_DROPS_ACTIVE;
+        s_rainStepMs += dt;
+        if (!online || (s_frame & 3u) == 0) {
+            for (int i = 0; i < drops; i++) {
+                RainDrop& d = s_rainDrops[i];
+                if (!d.active) {
+                    int ty = pickTargetY();
+                    d.active = true;
+                    d.targetY = (int16_t)ty;
+                    d.xFx = toFx(wRange(0, w));
+                    d.yFx = toFx(wRange(-12, std::min(h, ty)));
+                }
+                d.xFx -= (FX_ONE * 26 * s_rainStepMs) / 1000;
+                d.yFx += (FX_ONE * vyPxS * s_rainStepMs) / 1000;
+                if (toInt(d.yFx) >= d.targetY) {
+                    d.yFx = toFx(wRange(-14, -2));
+                    d.xFx = toFx(wRange(0, w + 16));
+                    d.targetY = (int16_t)pickTargetY();
+                }
+                if (toInt(d.xFx) < -8) d.xFx += toFx(w + 12);
             }
-            d.xFx -= (FX_ONE * 26 * dt) / 1000;
-            d.yFx += (FX_ONE * vyPxS * dt) / 1000;
-            if (toInt(d.yFx) >= d.targetY) {
-                d.yFx = toFx(wRange(-14, -2));
-                d.xFx = toFx(wRange(0, w + 16));
-                d.targetY = (int16_t)pickTargetY();
-            }
-            if (toInt(d.xFx) < -8) d.xFx += toFx(w + 12);
+            s_rainStepMs = 0;
         }
     } else {
         for (auto& d : s_rainDrops) d.active = false;
+        s_rainStepMs = 0;
     }
     for (auto& ws : s_windStreaks) {
         if (!ws.active) continue;

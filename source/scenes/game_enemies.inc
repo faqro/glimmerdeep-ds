@@ -297,6 +297,7 @@ static void updateBossSupplyDrops(RoomData& r, int dt) {
     for (int i = 0; i < MAX_INV_SLOTS; i++) {
         if (!s_player.inventory[i].empty()) total++;
     }
+    total += netCountRemoteHeldItems();
     if (total >= 4) return;
     SeededRandom rng(s_eRng ^ (uint32_t)(s_frame * 2246822519u) ^ (uint32_t)s_eTimeMs);
     const int x = 40 + (int)(eRand() % 97u);
@@ -308,7 +309,7 @@ static void updateBossSupplyDrops(RoomData& r, int dt) {
 static void damageEnemy(RoomData& r, EnemySpawn& e, int dmgQ4, int16_t knockAng, bool melee) {
     if (!e.alive) return;
     if (e.spawnInMs > 0) return;
-    if (netRedirectEnemyDamage(r, e, dmgQ4)) return;
+    if (netRedirectEnemyDamage(r, e, dmgQ4, knockAng)) return;
     if (melee) {
         if (e.bubbledMs > 0) enemyPopBubble(e);
         if (e.frozenMs > 0) {
@@ -1035,7 +1036,9 @@ static void drawEnemyEntity(const EnemySpawn& e, const Data::EnemyDef* def, int 
         enemySpawnScale(e, scale256, scale256);
         if (enemySpawnFlickerHidden()) return;
     }
-    Gfx::g_renderer.drawTopEnemyFx(ex, ey, spriteIdx, frame, false, enemyTintFor(e, di), scale256, e.hitFlashMs > 0);
+    // A follower shows the simulating peer's wind-up / telegraph / status tint, which only that peer knows
+    const uint32_t tint = (s_netFollowerView && e.netTint) ? e.netTint : enemyTintFor(e, di);
+    Gfx::g_renderer.drawTopEnemyFx(ex, ey, spriteIdx, frame, false, tint, scale256, e.hitFlashMs > 0);
 }
 
 static void drawEnemyProj(const Projectile& pr, int sx, int sy) {
