@@ -154,6 +154,12 @@ private:
     std::vector<std::string> logLines_;
 
     Lite::Sender lite_;   // paces what other lite peers (another DS) get from us
+    // Peers (and final destinations, when relayed) with a state message still in Wiistero's send queue, one bit per channel
+    std::shared_ptr<std::map<std::string, uint16_t>> queued_ = std::make_shared<std::map<std::string, uint16_t>>();
+    size_t receivedBytes_ = 0; // accepted since the last update(), so roughly what is waiting to be handled
+    static bool isState(int ch) { return ch == CH_PSTATE || ch == CH_RSYNC || ch == CH_ATTACK; }
+    void sendState(int ch, wiistero::Action& action, const Json& data, const std::vector<std::string>& peers,
+                   const std::string& dest = "");
     int64_t syncEpoch_ = 0;
     int viewGx_ = -1, viewGy_ = -1, viewLevel_ = -1;
     int64_t wsyncTakenAt_ = 0, rsyncTakenAt_ = 0;

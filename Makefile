@@ -41,6 +41,8 @@ LIBDIRS		+= $(BLOCKSDS)/libs/libnds $(BLOCKSDS)/libs/maxmod $(BLOCKSDS)/libs/dsw
 CFLAGS		+= -O2 -Wall -Wextra -Wno-unused-parameter -D_DEFAULT_SOURCE
 CXXFLAGS	+= -O2 -std=c++20 -Wall -Wextra -Wno-unused-parameter -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -fexceptions -fno-rtti $(WIISTERO_CXXFLAGS)
 LDFLAGS		+= $(WIISTERO_LDFLAGS)
+# usrsctp memory limits (source/net/sctp_limits.cpp)
+LDFLAGS		+= -Wl,--wrap=usrsctp_setsockopt,--wrap=sctp_hashinit_flags
 
 include $(BLOCKSDS)/sys/default_makefiles/rom_arm9/Makefile
 

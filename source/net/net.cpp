@@ -250,6 +250,8 @@ void Session::teardownRoom() {
     seenRelayOrder_.clear();
     relaysUp_ = 0;
     lite_.clear();
+    queued_ = std::make_shared<std::map<std::string, uint16_t>>(); // callbacks of the left room keep the old one
+    receivedBytes_ = 0;
     pstateTakenAt_.clear();
     attackTakenAt_.clear();
     minLag_.clear();
@@ -443,6 +445,7 @@ void Session::setupRoom() {
 void Session::update() {
     if (!client_) return;
     client_->update();
+    receivedBytes_ = 0;
 
     if (room_ && mode != Mode::solo && nowMs() >= nextHeartbeatMs_) {
         nextHeartbeatMs_ = nowMs() + HEARTBEAT_INTERVAL_MS;
@@ -483,6 +486,11 @@ bool Session::stale(const std::string& peer, std::string_view head) {
 // about 8 pstates a second per peer, 7 rsyncs a second for the room on screen, 1 wsync a second and the room's attacks.
 bool Session::wantPayload(int ch, const std::string& peer, const uint8_t* data, size_t len) {
     const std::string_view head((const char*)data, std::min<size_t>(len, 96));
+    // Parsed messages take about ten times their size until update() handles them. Past this backlog, drop what the next
+    // message replaces anyway (world syncs carry changes, so they are always kept).
+    constexpr size_t MAX_BACKLOG = 24 * 1024;
+    if (ch != CH_WSYNC && receivedBytes_ + len > MAX_BACKLOG) return false;
+    receivedBytes_ += len;
     if (head.rfind("{\"lite\":", 0) == 0) return ch == CH_WSYNC || !stale(peer, head); // a floor sync may be the only one
     const int64_t now = nowMs();
     if (ch == CH_WSYNC) {
@@ -543,11 +551,46 @@ void Session::sendFeed(int ch, const Json& data) {
     const Lite::Feed feed = ch == CH_PSTATE ? Lite::Feed::player
                             : ch == CH_RSYNC ? Lite::Feed::room
                                              : Lite::Feed::attack;
+    // Full-rate peers are all passed to the callback (an empty direct set), so direct ones go through sendState
+    static const std::set<std::string> none;
+    std::vector<std::string> fullDirect;
     const bool split = Lite::sendSplit(
-        lite_, feed, act_[ch], data, players, localPeerId, directPeers_, nowMs(),
-        [&](const std::string& to) { sendRelay(ch, data, to, localPeerId, ""); },
+        lite_, feed, act_[ch], data, players, localPeerId, none, nowMs(),
+        [&](const std::string& to) {
+            if (directPeers_.count(to)) fullDirect.push_back(to);
+            else sendRelay(ch, data, to, localPeerId, "");
+        },
         [&](const std::string& to, const Json& out) { sendChannel(ch, out, to, false); });
     if (!split) sendChannel(ch, data, "", false);
+    else if (!fullDirect.empty()) sendState(ch, act_[ch], data, fullDirect);
+}
+
+// Wiistero queues without limit once the link stalls or falls behind, which on a real DS exhausted the heap in about a
+// minute. State is replaced by the next message anyway, so a peer still waiting for the last one simply misses this one.
+void Session::sendState(int ch, wiistero::Action& action, const Json& data, const std::vector<std::string>& peers,
+                        const std::string& dest) {
+    const uint16_t bit = (uint16_t)(1u << ch);
+    const std::string suffix = dest.empty() ? "" : ">" + dest;
+    const auto queued = queued_;
+    wiistero::SendOptions o;
+    std::vector<std::string> keys;
+    for (const auto& p : peers) {
+        const std::string key = p + suffix;
+        uint16_t& waiting = (*queued)[key];
+        if (waiting & bit) continue;
+        waiting |= bit;
+        o.targets.push_back(p);
+        keys.push_back(key);
+    }
+    if (o.targets.empty()) return; // empty targets would broadcast to everyone
+    // onProgress: this peer's copy left the queue. onComplete: all did, or their links closed.
+    o.onProgress = [queued, bit, suffix](double, const wiistero::PeerContext& ctx) { (*queued)[ctx.peerId + suffix] &= ~bit; };
+    o.onComplete = [queued, bit, keys](const wiistero::Status&) {
+        for (const auto& k : keys) (*queued)[k] &= ~bit;
+    };
+    if (!action.send(data, o)) {
+        for (const auto& k : keys) (*queued)[k] &= ~bit;
+    }
 }
 
 // ---------------------------------------------------------------- sending
@@ -580,7 +623,10 @@ void Session::sendRelay(int ch, const Json& data, const std::string& to, const s
     env.set("ttl", 3);
     env.set("ch", channelName(ch));
     env.set("data", data);
-    for (const auto& dp : targets) relayAct_.sendTo(dp, env);
+    for (const auto& dp : targets) {
+        if (isState(ch)) sendState(ch, relayAct_, env, { dp }, to);
+        else relayAct_.sendTo(dp, env);
+    }
 }
 
 void Session::sendRelayPeerLeft(const std::string& leftId, const std::string& excludePeer) {
@@ -590,11 +636,13 @@ void Session::sendRelayPeerLeft(const std::string& leftId, const std::string& ex
 void Session::sendChannel(int ch, const Json& data, const std::string& target, bool alwaysRelayBroadcast) {
     if (!room_ || !act_[ch].valid()) return;
     if (!target.empty()) {
-        if (directPeers_.count(target)) act_[ch].sendTo(target, data);
-        else sendRelay(ch, data, target, localPeerId, "");
+        if (!directPeers_.count(target)) sendRelay(ch, data, target, localPeerId, "");
+        else if (isState(ch)) sendState(ch, act_[ch], data, { target });
+        else act_[ch].sendTo(target, data);
         return;
     }
-    act_[ch].send(data);
+    if (isState(ch)) sendState(ch, act_[ch], data, { directPeers_.begin(), directPeers_.end() });
+    else act_[ch].send(data);
     if (alwaysRelayBroadcast || players.size() > directPeers_.size() + 1) sendRelay(ch, data, "*", localPeerId, "", true);
 }
 

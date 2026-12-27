@@ -19,7 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLOCKSDS = os.environ.get('BLOCKSDS', '/opt/wonderful/thirdparty/blocksds/core')
 
-OVERLAY_OBJECTS = ('net.cpp.o', 'turn_credentials.cpp.o', 'wifi_setup.cpp.o')
+OVERLAY_OBJECTS = ('net.cpp.o', 'turn_credentials.cpp.o', 'wifi_setup.cpp.o', 'sctp_limits.cpp.o')
 # Whole archives that only online mode uses. libwiistero keeps the members defining --wrap hooks resident (all file IO
 # goes through them), and the nds posix / compat helper libraries they call stay resident too.
 OVERLAY_ARCHIVES = ('libdatachannel-static.a', 'libjuice-static.a', 'libusrsctp.a', 'libmbedtls.a', 'libmbedx509.a',
