@@ -36,7 +36,7 @@ struct RemotePlayer {
     int burnFxMs = 0;
     int cometMs = 0, cometAccumMs = 0; // Tiny Comet dash: a spark trail behind them
     int heldItems = 0;
-    bool sluggish = false, burning = false, acidBurning = false, giant = false, warded = false;
+    bool sluggish = false, burning = false, acidBurning = false, giant = false, warded = false, chilled = false;
     int64_t lastRecvMs = 0;
     // Their held / timed weapon effects, replayed for show
     PrismBeam prism;              // Prism Wand charge + beam
@@ -558,6 +558,7 @@ static NJson netBuildPlayerState(float vx, float vy) {
         st.push(s);
     }
     j.set("statusEffects", st);
+    if (s_playerWindSlowMs > 0) j.set("chilled", true);
     j.set("inExitReady", false);
     const bool moving = vx * vx + vy * vy > 25.0f;
     j.set("animState", s_player.downed ? "downed" : s_player.dodgeMs > 0 ? "dodge" : moving ? "walk" : "idle");
@@ -606,6 +607,7 @@ static void netApplyPlayerState(const NJson& st, const std::string& peer) {
     if (rp.placed && !wasDowned && (rp.hp < prevHp || rp.shield < prevShield)) rp.hitFlashMs = 120;
     rp.maxHp = (int)st.get("maxHp").asInt(16);
     rp.sluggish = rp.burning = rp.acidBurning = rp.giant = rp.warded = false;
+    rp.chilled = st.get("chilled").asBool(false);
     for (const NJson& s : st.get("statusEffects").items()) {
         if (s.get("remainingMs").asNumber(0) <= 0) continue;
         const std::string sid = s.get("id").asString("");
@@ -1642,6 +1644,8 @@ static void netHandleInteract(const NJson& ev, const std::string&) {
             }
         }
         redrawSubScreen();
+    } else if (kind == "gust") {
+        if (s_floor.levelIndex == 1 && r == &curRoom()) worldApplyWindGust();
     } else if (kind == "block_reset" && r) {
         for (int i = 0; i < r->puzzle.blockCount; i++) {
             r->puzzle.blocks[i].tx = r->puzzle.blocks[i].initialTx;
@@ -2314,6 +2318,7 @@ static bool netDownedFrame(int dt) {
     // Teammates' attacks, shots already in flight and the room's enemies keep playing
     RoomData& r = curRoom();
     netTickDownedFx(dt);
+    worldUpdateWeather(warpDt(dt));
     wUpdateTimers(r);
     updateParticles(dt);
     const int pdt = warpDt(dt);
@@ -2337,7 +2342,9 @@ static void netDrawRemotePlayers(int camX, int camY) {
         const int sx = (int)rp.x - camX;
         const int sy = (int)rp.y - camY;
         if (sx < -24 || sx > 280 || sy < -24 || sy > 216) continue;
-        Gfx::g_renderer.setPlayerTintRgb(rp.downed ? 0x64748b : 0);
+        // Same colours, in the same order, as the local player's
+        const uint32_t tint = rp.downed ? 0x64748b : rp.acidBurning ? 0xc3f58a : rp.burning ? 0xffbe85 : rp.chilled ? 0x7dd3fc : rp.sluggish ? 0x55ff88 : 0;
+        Gfx::g_renderer.setPlayerTintRgb(tint);
         int frame = rp.downed ? 5 : rp.dodging ? 4 : (rp.animState == 1 ? (((s_frame / 10) & 1) ? 2 : 3) : ((s_frame / 22) & 1));
         Gfx::g_renderer.drawTopPlayer(sx, sy, frame, rp.flipX, rp.hitFlashMs > 0, rp.giant && !rp.downed);
         if (rp.warded && !rp.downed) Gfx::g_renderer.drawTopWardRing(sx, sy);

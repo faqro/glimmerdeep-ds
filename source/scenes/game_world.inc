@@ -984,6 +984,25 @@ static void worldUpdate(int dt) {
 // ---------------------------------------------------------------------------------------------
 // Floor weather (Level 1 rain, Level 2 wind gusts, Level 6 acid rain)
 // ---------------------------------------------------------------------------------------------
+static void worldApplyWindGust() {
+    RoomData& r = curRoom();
+    const int w = std::max(176, r.widthTiles * TILE_SIZE);
+    const int h = std::max(176, r.heightTiles * TILE_SIZE);
+    for (int ws = 0; ws < MAX_WIND_STREAKS; ws++) {
+        s_windStreaks[ws].active = true;
+        s_windStreaks[ws].xFx = toFx(wRange(-24, (w * 6) / 10));
+        s_windStreaks[ws].y = (int16_t)wRange(12, h - 12);
+        s_windStreaks[ws].vxPxPerSec = (int16_t)wRange(240, 340);
+        s_windStreaks[ws].lifeMs = 0;
+        s_windStreaks[ws].maxLifeMs = (int16_t)wRange(550, 900);
+    }
+    g_audio.playSfx(SfxId::wind_gust);
+    if (!s_player.downed) s_playerWindSlowMs = std::max(s_playerWindSlowMs, 4000);
+    for (int i = 0; i < r.enemyCount; i++) {
+        if (r.enemies[i].alive) r.enemies[i].windSlowMs = (int16_t)std::max((int)r.enemies[i].windSlowMs, 4000);
+    }
+}
+
 static bool worldUpdateWeather(int dt) {
     s_floorWeatherElapsedMs += dt;
     if (s_playerWindSlowMs > 0) s_playerWindSlowMs = std::max(0, s_playerWindSlowMs - dt);
@@ -998,20 +1017,9 @@ static bool worldUpdateWeather(int dt) {
                 s_roomWindTimers[y][x] -= dt;
                 if (s_roomWindTimers[y][x] > 0) continue;
                 s_roomWindTimers[y][x] = wRange(20000, 40000);
+                if (netActive()) continue; // online, the host says when each room gusts
                 if (x != s_player.gx || y != s_player.gy) continue;
-                for (int ws = 0; ws < MAX_WIND_STREAKS; ws++) {
-                    s_windStreaks[ws].active = true;
-                    s_windStreaks[ws].xFx = toFx(wRange(-24, (w * 6) / 10));
-                    s_windStreaks[ws].y = (int16_t)wRange(12, h - 12);
-                    s_windStreaks[ws].vxPxPerSec = (int16_t)wRange(240, 340);
-                    s_windStreaks[ws].lifeMs = 0;
-                    s_windStreaks[ws].maxLifeMs = (int16_t)wRange(550, 900);
-                }
-                g_audio.playSfx(SfxId::wind_gust);
-                s_playerWindSlowMs = std::max(s_playerWindSlowMs, 4000);
-                for (int i = 0; i < r.enemyCount; i++) {
-                    if (r.enemies[i].alive) r.enemies[i].windSlowMs = (int16_t)std::max((int)r.enemies[i].windSlowMs, 4000);
-                }
+                worldApplyWindGust();
             }
         }
     }
